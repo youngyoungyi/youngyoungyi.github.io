@@ -516,6 +516,7 @@
   var ORDER = [1,2,3,4,5,6,0];           // 주간 표시 순서 (월~일)
   var MIN_WAGE = 10320;                  // 2026년 최저임금 (구매대행·필라테스 시급 기본값)
   var GOLF_WAGE = 12000;                 // 스크린골프장 시급 기본값
+  var GOLF_PAY_NOTE = '전달 27일~당월 26일 근무분을 매월 30일에 지급 · 11월분(2026-11-30) 입금 완료';
   var HOUR_PX = 34;                      // 주간표 1시간 높이(px)
   var DEDUCT = 0.033;                    // 3.3% (소득세 3% + 지방소득세 0.3%)
   var HOLIDAY_MIN = 15 * 60;             // 주휴수당 최소 주간 근무(분)
@@ -724,7 +725,16 @@
         if (n > 0 || amt > 0) rec.sale = { n:n, amt:amt };
         var inc = Math.max(0, Math.round(Number(d.pilInc !== undefined ? d.pilInc : d.inc) || 0));
         if (inc > 0) rec.pilInc = inc;
-        if (rec.entries !== undefined || rec.sale || rec.pilInc) days[k] = rec;
+        // 업무 하나만 쉬는 날 (예: 필라테스 휴가) — 근무 기록을 통째로 만들지 않고 그 업무만 뺀다
+        if (Array.isArray(d.off)){
+          var offs = [];
+          d.off.forEach(function(x){
+            if (typeof x === 'string' && x) offs.push({ job:x, note:'' });
+            else if (x && x.job) offs.push({ job:String(x.job), note:x.note || '' });
+          });
+          if (offs.length) rec.off = offs;
+        }
+        if (rec.entries !== undefined || rec.sale || rec.pilInc || rec.off) days[k] = rec;
       });
     }
     out.days = days;
@@ -762,7 +772,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 3;
+  var SEED_VERSION = 4;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -780,6 +790,11 @@
     '2026-11-25': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','점심 1시간 제외',60,'12:00'), seedRow('pilates','19:00','22:00','') ] },
     '2026-11-26': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','점심 1시간 제외',60,'12:00'), seedRow('pilates','18:00','21:00','') ] },
     '2026-11-27': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','점심 1시간 제외',60,'12:00') ] }
+  };
+  /* 업무 하나만 쉬는 날 — 근무 기록을 통째로 만들면 그날 전체가 ‘기록된 날’이 되므로,
+     그 업무만 기본 시간표에서 빼는 표시로 둔다. */
+  var SEED_OFF = {
+    '2026-11-30': [ { job:'pilates', note:'휴가' } ]
   };
   /* seedVersion 1에서 저장된 구매대행 두 칸(09:00–12:00 + 13:00–17:00)을
      한 칸(09:00–17:00, 점심 1시간 제외)으로 합친다.
@@ -863,6 +878,14 @@
       });
     }
     if (prev < 3) migrateWeekAmounts(st);
+    if (prev < 4){
+      Object.keys(SEED_OFF).forEach(function(k){
+        var d = st.days[k];
+        if (!d) d = st.days[k] = {};
+        if (Array.isArray(d.entries)) return;      // 이미 기록이 있는 날은 건드리지 않는다
+        d.off = JSON.parse(JSON.stringify(SEED_OFF[k]));
+      });
+    }
     // 예전 기본 시급(10,320원) 그대로인 업무만 새 기본값으로 교체 (직접 고친 시급은 보존)
     if (prev < 1 && Array.isArray(st.jobs)){
       st.jobs.forEach(function(j){
@@ -871,7 +894,9 @@
     }
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
-    return prev === 2 ? 'week' : 'migrate';
+    if (prev === 2) return 'week';
+    if (prev >= 3) return 'leave';
+    return 'migrate';
   }
 
   var storageOK = (function(){
@@ -967,7 +992,28 @@
   function dayEntries(k){
     var d = state.days[k];
     if (d && Array.isArray(d.entries)) return d.entries;
-    return defaultEntries(k);
+    var list = defaultEntries(k);
+    var off = dayOffJobs(k);
+    if (!off.length) return list;
+    return list.filter(function(e){
+      return !off.some(function(o){ return o && o.job === e.job; });
+    });
+  }
+  /* 그날 쉬는 업무 목록 — [{job:'pilates', note:'휴가'}] */
+  function dayOffJobs(k){
+    var d = state.days[k];
+    return (d && Array.isArray(d.off)) ? d.off : [];
+  }
+  function offShort(id){
+    var map = { pilates:'필라', golf:'골프', buy:'구매', auto:'자동' };
+    if (map[id]) return map[id];
+    var j = jobById(id);
+    return j ? (j.short || j.name) : id;
+  }
+  function dayOffText(k){
+    return dayOffJobs(k).filter(function(o){ return o && o.job; }).map(function(o){
+      return offShort(o.job) + ' 휴무' + (o.note ? '(' + o.note + ')' : '');
+    }).join(' · ');
   }
   function isHoliday(k){
     var d = state.days[k];
@@ -977,11 +1023,15 @@
     var d = state.days[k];
     if (!d) d = state.days[k] = {};
     if (!Array.isArray(d.entries)){
-      d.entries = defaultEntries(k).map(function(e){
+      var off = Array.isArray(d.off) ? d.off : [];
+      var booked = {};
+      off.forEach(function(o){ if (o && o.job) booked[o.job] = 1; });
+      d.entries = defaultEntries(k).filter(function(e){ return !booked[e.job]; }).map(function(e){
         var c = { job:e.job, start:e.start, end:e.end, note:e.note || '' };
         if (brkMinOf(e)){ c.breakMin = brkMinOf(e); c.breakStart = e.breakStart || '12:00'; }
         return c;
       });
+      delete d.off;          // 기록으로 바꿨으니 휴무 표시는 지운다
     }
     return d;
   }
@@ -1085,7 +1135,12 @@
   function inScope(k){
     if (ui.mtMode === 'all') return true;
     if (String(k).slice(0,7) !== todayKey().slice(0,7)) return true;
-    return k < todayKey() || !!state.days[k];
+    return k < todayKey() || hasRecord(k);
+  }
+  /* 근무 기록·판매·수당이 실제로 적힌 날인가 (업무 하나만 쉬는 ‘휴무 표시’만 있는 날은 기록이 아니다) */
+  function hasRecord(k){
+    var d = state.days[k];
+    return !!(d && (Array.isArray(d.entries) || d.sale || d.pilInc));
   }
   function jobMinutes(id, k){
     return unionEffMin(dayEntries(k).filter(function(e){ return e.job === id; }));
@@ -1590,6 +1645,10 @@
       if (min > 0) hLabel = '<span class="h">' + fmtH(min) + '</span>';
       else if (off) hLabel = '<span class="h off">휴무</span>';
       else hLabel = '<span class="h none">·</span>';
+      var offHere = dayOffJobs(c.k).filter(function(o){ return o && o.job && !seen[o.job]; });
+      if (offHere.length){
+        hLabel = '<span class="h off" title="' + esc(dayOffText(c.k)) + '">' + esc(offShort(offHere[0].job)) + '휴무</span>' + (min > 0 ? hLabel : '');
+      }
       var sc = daySale(c.k);
       var sLabel = '';
       if (sc.n > 0 || (c.wd === 5 && sc.amt)){
@@ -1633,7 +1692,7 @@
         (ma.n || ma.amt ? '<span class="dotsep"></span><span>판매</span><b>' + ma.n + '개</b><span class="dotsep"></span><span>금요일 주정산</span><b>' + won(ma.amt) + '</b>' : '') +
         (monInc ? '<span class="dotsep"></span><span>회원등록 수당</span><b>' + won(monInc) + '</b>' : '') +
       '</div>' +
-      '<p class="hint" style="margin-top:8px">기록하지 않은 날은 기본 시간표로 계산됩니다. 날짜를 누르면 판매 개수·출퇴근 시간·메모를 바로 고칠 수 있고, 금요일에는 그 주 정산액도 함께 적을 수 있어요.</p>';
+      '<p class="hint" style="margin-top:8px">기록하지 않은 날은 기본 시간표로 계산됩니다. 날짜를 누르면 판매 개수·출퇴근 시간·메모를 바로 고칠 수 있고, 금요일에는 그 주 정산액도 함께 적을 수 있어요. 기본 일정 중 한 업무만 쉬는 날은 빨간 <b>휴무</b> 표시(예: <b>필라휴무</b>)로 보입니다.</p>';
   }
 
   /* =========================================================
@@ -1818,6 +1877,10 @@
       '<p class="hint" style="margin-top:6px">주휴수당 = min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 소정근로일(월~금) 개근하고 주 15시간 이상일 때 발생하며, 월요일이 그 달에 속한 주로 셉니다.</p>';
     }
 
+    var payNote = j.id === 'golf'
+      ? '<p class="hint" style="margin-top:6px">지급 기준: <b>' + esc(GOLF_PAY_NOTE) + '</b>. 위 근무일수·시간은 화영님 요청대로 <b>1일~말일</b> 근무분으로 집계합니다(지급분과 기간이 다릅니다).</p>'
+      : '';
+
     return '<div class="mc' + (j.enabled ? '' : ' dim') + '">' +
       '<div class="mc-head">' +
         '<span class="dot" style="background:' + j.color + '"></span>' +
@@ -1835,6 +1898,7 @@
         '<span class="v green" id="mcNet-' + j.id + '">실수령 ' + won(s.net) + '</span>' +
       '</div>' +
       incList +
+      payNote +
       cfg + weekList +
     '</div>';
   }
@@ -2039,6 +2103,7 @@
           '<li><b>구매대행</b>: 2026-11-23부터 · 월~금 09:00–17:00 한 칸에서 점심 12:00–13:00 1시간을 뺀 <b>하루 7시간</b>, 주휴수당 별도, 3.3% 공제. 11/22 이전 날짜는 시작 전이라 계산하지 않습니다.</li>' +
           '<li>3.3% 공제는 세전 급여 × 3.3%를 <b>원 미만 절사</b>해 뺀 금액이 실수령액입니다.</li>' +
           '<li>기본 시급은 구매대행·필라테스 ' + numWon(MIN_WAGE) + '원, 스크린골프장 ' + numWon(GOLF_WAGE) + '원으로 시작합니다. 월정산 카드에서 실제 시급으로 바꿔 주세요.</li>' +
+          '<li><b>스크린골프장 지급일</b>: 실제로는 <b>' + esc(GOLF_PAY_NOTE) + '</b>. 다만 이 화면의 카드·표는 화영님 요청대로 <b>1일~말일</b> 근무분으로 집계하므로, 카드의 근무시간·실수령액은 지급분과 기간이 다릅니다.</li>' +
         '</ul>' +
       '</div>' +
       '<div class="sub-block">' +
@@ -2081,6 +2146,7 @@
     var isWeekend = sheetWd === 0 || sheetWd === 6;
     var sheetWeek = weekAuto(mondayOf(k));
     var showSales = !isWeekend || sale.n > 0 || sale.amt > 0;
+    var offTxt = dayOffText(k);
 
     var salesCard = '';
     if (showSales){
@@ -2226,6 +2292,7 @@
               '<div class="eyebrow">' + esc(dayTitle(k)) + (isHoliday(k) ? ' · <span style="color:#be123c">휴무로 표시됨</span>' : (edited ? ' · <span style="color:#b45309">수정함</span>' : '')) + '</div>' +
               '<h2>총 ' + fmtH(dayMin) + '</h2>' +
               '<div class="muted">기본 ' + fmtH(baseMin) + ' · 대비 <span class="' + deltaClass(delta) + '">' + fmtSigned(delta) + '</span></div>' +
+              (offTxt ? '<div class="muted" style="color:#be123c;font-weight:800;margin-top:3px">' + esc(offTxt) + ' · 이 업무는 이 날 쉬는 날로 뺍니다</div>' : '') +
             '</div>' +
             '<button class="icon-x" data-action="close-sheet" aria-label="닫기">✕</button>' +
           '</div>' +
@@ -2904,6 +2971,8 @@
     save();
     toast(seededNow === 'week'
       ? '자동차용품 주정산을 금요일 한 번 입력으로 바꿨습니다 (개수는 월~금 날마다)'
+      : seededNow === 'leave'
+      ? '11/30(월) 필라테스 휴무(휴가)를 달력에 반영했습니다'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 = 하루 7시간)'
       : '11월 실제 근무 기록(11/28까지)을 채웠습니다');
@@ -2929,6 +2998,8 @@
     setPilInc: setPilInc,
     monthPilInc: monthPilInc,
     dayEntries: dayEntries,
+    dayOffJobs: dayOffJobs,
+    dayOffText: dayOffText,
     defaultEntries: defaultEntries,
     jobMinutes: jobMinutes,
     dayMinutes: dayMinutes,
