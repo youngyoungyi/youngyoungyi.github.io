@@ -209,6 +209,12 @@
   .wpanel .row2 b{font-size:13px}
   .wpanel .ded{margin-top:9px;background:#fff;border:1px solid #ddd6fe;border-radius:11px;padding:7px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
   .wpanel .ded .dv{font-size:11.5px;font-weight:800;color:#4338ca;font-variant-numeric:tabular-nums}
+  .wk-amt{display:flex;align-items:center;gap:8px;background:#fff;border:1.5px solid #c7b6fe;border-radius:12px;padding:0 12px;height:48px;margin-top:10px}
+  .wk-amt:focus-within{border-color:#8b5cf6;box-shadow:0 0 0 3px rgba(139,92,246,.12)}
+  .wk-amt .k{font-size:11.5px;font-weight:800;color:#6d28d9;flex:0 0 auto;letter-spacing:-.02em}
+  .wk-amt input{flex:1 1 0;min-width:0;border:0;background:transparent;font-size:18px;font-weight:800;text-align:right;outline:none;letter-spacing:-.03em;font-variant-numeric:tabular-nums;padding:0}
+  .wk-amt input::placeholder{color:#c4b5fd;font-weight:700}
+  .wk-amt .u{font-size:12px;font-weight:800;color:#6d28d9;flex:0 0 auto}
   .wnote{margin-top:9px;display:flex;gap:7px;align-items:flex-start;font-size:11.5px;font-weight:700;color:#5b21b6;line-height:1.5}
   .wnote .wnote-i{flex:0 0 auto;width:16px;height:16px;border-radius:5px;background:#ede9fe;color:#6d28d9;display:grid;place-items:center;font-size:10px;font-weight:900;margin-top:1px}
 
@@ -225,6 +231,9 @@
   .srow .sd i{font-style:normal;font-size:10px;color:#94a3b8;font-weight:700}
   .srow .sd.sun{color:#e11d48}
   .srow .sd.sat{color:#2563eb}
+  .srow.two{grid-template-columns:56px 1fr}
+  .srow .samt{font-size:11.5px;font-weight:800;color:#4338ca;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.02em}
+  .srow .samt.dim{color:#94a3b8;font-weight:700}
   .inp{display:flex;align-items:center;gap:3px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:0 8px;height:40px;min-width:0}
   .inp input{flex:1 1 0;width:100%;min-width:0;border:0;background:transparent;font-size:15px;font-weight:800;text-align:right;outline:none;font-variant-numeric:tabular-nums;letter-spacing:-.02em;padding:0}
   .inp span{font-size:10.5px;font-weight:800;color:#94a3b8;flex:0 0 auto}
@@ -753,7 +762,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 2;
+  var SEED_VERSION = 3;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -800,20 +809,60 @@
     });
     return changed;
   }
+  /* seedVersion 2 → 3: 날짜마다 적던 자동차용품 정산액을 그 주(월~금) 금요일의
+     '주정산 금액' 한 칸으로 옮긴다. 금요일에 이미 금액이 있으면 그 주는 건드리지 않고,
+     판매 개수(n)와 근무 기록은 절대 바꾸지 않는다. */
+  function migrateWeekAmounts(st){
+    var weeks = {}, changed = 0;
+    Object.keys(st.days || {}).forEach(function(k){
+      var d = st.days[k];
+      if (!d || !d.sale) return;
+      var amt = Math.max(0, Math.round(Number(d.sale.amt) || 0));
+      if (!amt) return;
+      var ws = mondayOf(k);
+      (weeks[ws] = weeks[ws] || []).push(k);
+    });
+    Object.keys(weeks).forEach(function(ws){
+      var fri = weekSaleDate(ws);
+      var sum = 0;
+      weeks[ws].forEach(function(k){ sum += Math.max(0, Math.round(Number(st.days[k].sale.amt) || 0)); });
+      var fr = st.days[fri];
+      var friAmt = fr && fr.sale ? Math.max(0, Math.round(Number(fr.sale.amt) || 0)) : 0;
+      if (friAmt > 0) return;                 // 이미 금요일 금액이 있으면 그대로 둔다
+      if (sum <= 0) return;
+      if (!fr) fr = st.days[fri] = {};
+      if (!fr.sale) fr.sale = { n:0, amt:0 };
+      fr.sale.n = Math.max(0, Math.round(Number(fr.sale.n) || 0));
+      fr.sale.amt = sum;
+      weeks[ws].forEach(function(k){
+        if (k === fri) return;
+        var d = st.days[k];
+        if (!d || !d.sale) return;
+        d.sale.amt = 0;                       // 금액은 금요일로 옮겼으니 비운다(개수는 그대로)
+        if (!(Number(d.sale.n) > 0)) delete d.sale;
+        if (d.entries === undefined && !d.sale && !d.pilInc) delete st.days[k];
+      });
+      changed++;
+    });
+    return changed;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
     if (prev >= SEED_VERSION) return false;
     var migrating = prev >= 1;
     st.days = (st.days && typeof st.days === 'object') ? st.days : {};
-    if (prev < 2) mergeBuySplit(st);
-    Object.keys(SEED_DAYS).forEach(function(k){
-      var d = st.days[k];
-      if (!d){ st.days[k] = JSON.parse(JSON.stringify(SEED_DAYS[k])); return; }
-      // 판매 개수·수당만 적어 둔 날은 근무 시간이 비어 있으므로 시드 근무를 채워 넣는다.
-      // "휴무로 표시"한 날(entries: [])은 그대로 둔다.
-      if (d.entries === undefined) d.entries = JSON.parse(JSON.stringify(SEED_DAYS[k].entries));
-    });
+    if (prev < 2){
+      mergeBuySplit(st);
+      Object.keys(SEED_DAYS).forEach(function(k){
+        var d = st.days[k];
+        if (!d){ st.days[k] = JSON.parse(JSON.stringify(SEED_DAYS[k])); return; }
+        // 판매 개수·수당만 적어 둔 날은 근무 시간이 비어 있으므로 시드 근무를 채워 넣는다.
+        // "휴무로 표시"한 날(entries: [])은 그대로 둔다.
+        if (d.entries === undefined) d.entries = JSON.parse(JSON.stringify(SEED_DAYS[k].entries));
+      });
+    }
+    if (prev < 3) migrateWeekAmounts(st);
     // 예전 기본 시급(10,320원) 그대로인 업무만 새 기본값으로 교체 (직접 고친 시급은 보존)
     if (prev < 1 && Array.isArray(st.jobs)){
       st.jobs.forEach(function(j){
@@ -821,7 +870,8 @@
       });
     }
     st.seedVersion = SEED_VERSION;
-    return migrating ? 'migrate' : 'seed';
+    if (!migrating) return 'seed';
+    return prev === 2 ? 'week' : 'migrate';
   }
 
   var storageOK = (function(){
@@ -1088,27 +1138,43 @@
     monthDates(ym).forEach(function(k){ t += dayPilInc(k); });
     return t;
   }
+  /* 판매 개수는 월~금 날마다, 주정산 금액은 그 주 금요일 하루에 한 번 적는다.
+     금요일 레코드의 금액(sale.amt)이 그 주(월~금) 정산액이다. */
+  function weekSaleDate(ws){ return weekDatesFrom(mondayOf(ws))[4]; }
+  function weekSaleAmt(ws){ return daySale(weekSaleDate(ws)).amt; }
+  function setWeekAmt(ws, amt){
+    var fri = weekSaleDate(ws);
+    var s = daySale(fri);
+    setSale(fri, s.n, amt);
+  }
+  function isSaleCountDay(k){ var w = wdOf(k); return w >= 1 && w <= 5; }
   function weekAuto(ws){
     var start = mondayOf(ws);
     var dates = weekDatesFrom(start);
-    var n = 0, amt = 0, saleDays = 0;
+    var n = 0, saleDays = 0;
     var rows = dates.map(function(k){
       var s = daySale(k);
-      n += s.n; amt += s.amt;
-      if (s.n > 0 || s.amt > 0) saleDays++;
-      return { k:k, n:s.n, amt:s.amt };
+      return { k:k, wd:wdOf(k), n:s.n, amt:s.amt };
     });
-    return { ws:start, dates:dates, rows:rows, n:n, amt:amt, saleDays:saleDays };
+    rows.forEach(function(r){
+      if (!isSaleCountDay(r.k)) return;
+      n += r.n;
+      if (r.n > 0) saleDays++;
+    });
+    var amt = rows[4].amt;
+    return { ws:start, fri:rows[4].k, dates:dates, rows:rows, n:n, amt:amt,
+             saleDays:saleDays, amtSet: amt > 0 };
   }
   function monthAuto(ym){
     var dates = monthDates(ym);
-    var n = 0, amt = 0, saleDays = 0;
+    var n = 0, amt = 0, saleDays = 0, weeks = 0;
     dates.forEach(function(k){
-      var s = daySale(k);
-      n += s.n; amt += s.amt;
-      if (s.n > 0 || s.amt > 0) saleDays++;
+      var s = daySale(k), w = wdOf(k);
+      if (isSaleCountDay(k)){ n += s.n; if (s.n > 0) saleDays++; }
+      if (w === 5){ amt += s.amt; if (s.amt > 0) weeks++; }
     });
-    return { ym:ym, n:n, amt:amt, saleDays:saleDays, avg: saleDays ? Math.round(n / saleDays * 10) / 10 : 0 };
+    return { ym:ym, n:n, amt:amt, saleDays:saleDays, weeks:weeks,
+             avg: saleDays ? Math.round(n / saleDays * 10) / 10 : 0 };
   }
   function monthSaleRows(ym){
     return monthDates(ym).map(function(k){
@@ -1295,6 +1361,19 @@
     var ws = mondayOf(k);
     var wh = weekHours(ws);
     var sale = daySale(k);
+    var todayWd = wdOf(k);
+    var saleHTML;
+    if (todayWd === 5){
+      var wa = weekAuto(ws);
+      saleHTML = '<span class="hs-k">자동차용품 · 이번 주(월~금) ' + wa.n + '개</span>' +
+        '<b>' + (wa.amt ? numWon(wa.amt) : '미입력') + (wa.amt ? '<small>원</small>' : '') + '</b>' +
+        '<span class="hs-today">금요일 주정산</span>';
+    } else {
+      var weekend = todayWd === 0 || todayWd === 6;
+      saleHTML = '<span class="hs-k">자동차용품 · ' + (weekend ? '주중 기록' : '오늘') + '</span>' +
+        '<b>' + (sale.n ? sale.n + '<small>개</small>' : '기록 없음') + '</b>' +
+        (sale.n ? '<span class="hs-today">정산은 금요일에</span>' : '');
+    }
 
     var rows = blocks.map(function(b){
       var info = blockInfo(b.jobs);
@@ -1333,11 +1412,7 @@
         '<span class="dotsep"></span>' +
         '<span style="color:' + (delta > 0 ? '#4ade80' : delta < 0 ? '#fda4af' : '#b6c4dc') + '">기본 대비 ' + fmtSigned(delta) + '</span>' +
       '</div>' +
-      '<div class="hero-sales">' +
-        '<span class="hs-k">' + (sale.n || sale.amt ? '자동차용품 · 오늘 ' + sale.n + '개' : '자동차용품 판매 · 오늘') + '</span>' +
-        '<b>' + (sale.n || sale.amt ? won(sale.amt) : '기록 없음') + '</b>' +
-        (sale.n && sale.amt ? '<span class="hs-today">개당 ' + won(Math.round(sale.amt / sale.n)) + '</span>' : (sale.n ? '<span class="hs-today">정산액 미입력</span>' : '')) +
-      '</div>' +
+      '<div class="hero-sales">' + saleHTML + '</div>' +
       '<div class="hero-actions">' +
         '<button class="btn ghost" data-action="open-day" data-date="' + k + '">' + (blocks.length ? '오늘 근무·판매 수정' : '근무·판매 입력') + '</button>' +
         '<button class="btn ghost" data-action="jump" data-target="monthly">이번 달 정산</button>' +
@@ -1352,15 +1427,15 @@
     var wa = weekAuto(mondayOf(yk));
     var mt = monthlyTotal(yk.slice(0,7));
     var weekSub = (wa.n || wa.amt)
-      ? wa.n + '개 · ' + weekRange(wa.ws) + ' · 사업자 정산'
-      : weekRange(wa.ws) + ' · 날짜별 정산액을 입력해 주세요';
+      ? '월~금 ' + wa.n + '개 · 금요일 정산 ' + (wa.amt ? won(wa.amt) : '미입력') + ' · ' + shortDate(wa.ws) + '–' + shortDate(wa.fri)
+      : shortDate(wa.ws) + '–' + shortDate(wa.fri) + ' · 월~금 개수와 금요일 정산액을 입력해 주세요';
     var monthSub = (ui.mtMode === 'all' ? '월 전체 예정 · ' : '확정 ' + shortDate(addDays(todayKey(), -1)) + '까지 · ') +
       '세전 ' + won(mt.gross) + ' · 3.3% 공제 ' + won(mt.ded) +
       (mt.inc ? ' · 회원등록 수당 ' + won(mt.inc) + ' 포함' : '');
 
     host.innerHTML =
       '<button class="scard auto" data-action="jump" data-target="weekly">' +
-        '<span class="k">이번 주 자동차용품 주정산</span>' +
+        '<span class="k">이번 주 자동차용품 주정산(금요일)</span>' +
         '<span class="v">' + numWon(wa.amt) + '<small>원</small></span>' +
         '<span class="s">' + weekSub + '</span>' +
       '</button>' +
@@ -1516,7 +1591,12 @@
       else if (off) hLabel = '<span class="h off">휴무</span>';
       else hLabel = '<span class="h none">·</span>';
       var sc = daySale(c.k);
-      var sLabel = sc.n > 0 ? '<span class="s">' + sc.n + '개' + (sc.amt ? ' · ' + Math.round(sc.amt / 10000) + '만' : '') + '</span>' : '';
+      var sLabel = '';
+      if (sc.n > 0 || (c.wd === 5 && sc.amt)){
+        var sTxt = sc.n > 0 ? sc.n + '개' : '';
+        if (c.wd === 5 && sc.amt) sTxt += (sTxt ? ' · ' : '') + '주 ' + Math.round(sc.amt / 10000) + '만';
+        sLabel = '<span class="s">' + sTxt + '</span>';
+      }
       var cls = 'cell' +
         (c.other ? ' other' : '') +
         (c.k === today ? ' today' : '') +
@@ -1550,10 +1630,10 @@
       '<div class="cal-sum">' +
         '<span>이 달</span><b>' + workDays + '일</b>' +
         '<span class="dotsep"></span><b>' + fmtH(totalMin) + '</b>' +
-        (ma.n ? '<span class="dotsep"></span><span>판매</span><b>' + ma.n + '개</b><span class="dotsep"></span><b>' + won(ma.amt) + '</b>' : '') +
+        (ma.n || ma.amt ? '<span class="dotsep"></span><span>판매</span><b>' + ma.n + '개</b><span class="dotsep"></span><span>금요일 주정산</span><b>' + won(ma.amt) + '</b>' : '') +
         (monInc ? '<span class="dotsep"></span><span>회원등록 수당</span><b>' + won(monInc) + '</b>' : '') +
       '</div>' +
-      '<p class="hint" style="margin-top:8px">기록하지 않은 날은 기본 시간표로 계산됩니다. 날짜를 누르면 판매 개수·당일 정산액, 출퇴근 시간, 메모를 바로 고칠 수 있어요.</p>';
+      '<p class="hint" style="margin-top:8px">기록하지 않은 날은 기본 시간표로 계산됩니다. 날짜를 누르면 판매 개수·출퇴근 시간·메모를 바로 고칠 수 있고, 금요일에는 그 주 정산액도 함께 적을 수 있어요.</p>';
   }
 
   /* =========================================================
@@ -1569,14 +1649,15 @@
     var hol = (buy && buy.enabled) ? weekHoliday(buy, ws) : null;
     var avgUnit = wa.n ? Math.round(wa.amt / wa.n) : 0;
     var perDay = wa.saleDays ? Math.round(wa.n / wa.saleDays * 10) / 10 : 0;
+    var friP = parseKey(wa.fri);
 
-    var rows = wa.rows.map(function(r){
+    var rows = wa.rows.slice(0, 5).map(function(r){
       var p = parseKey(r.k), wd = wdOf(r.k);
-      var cls = wd === 0 ? ' sun' : (wd === 6 ? ' sat' : '');
-      return '<div class="srow">' +
-        '<span class="sd' + cls + '">' + DAYS[wd] + ' <i>' + p.m + '/' + p.d + '</i></span>' +
+      var isFri = wd === 5;
+      return '<div class="srow' + (isFri ? '' : ' two') + '">' +
+        '<span class="sd">' + DAYS[wd] + ' <i>' + p.m + '/' + p.d + '</i></span>' +
         '<label class="inp"><input type="number" inputmode="numeric" min="0" step="1" value="' + (r.n || '') + '" placeholder="0" aria-label="' + p.m + '월 ' + p.d + '일 판매 개수" data-edit="wn" data-date="' + r.k + '"><span>개</span></label>' +
-        '<label class="inp"><input type="text" inputmode="numeric" autocomplete="off" value="' + (r.amt ? numWon(r.amt) : '') + '" placeholder="0" aria-label="' + p.m + '월 ' + p.d + '일 정산액" data-edit="wa" data-date="' + r.k + '"><span>원</span></label>' +
+        (isFri ? '<span class="samt' + (r.amt ? '' : ' dim') + '" id="wFriAmt">' + (r.amt ? won(r.amt) : '정산 전') + '</span>' : '') +
       '</div>';
     }).join('');
 
@@ -1594,11 +1675,11 @@
     host.innerHTML =
       '<div class="sec-head">' +
         '<h2>주정산 · 자동차용품 판매</h2>' +
-        '<span class="sub">판매 개수 + 당일 정산액<br>월~일 주 단위</span>' +
+        '<span class="sub">판매 개수는 월~금 매일<br>정산액은 금요일 한 번</span>' +
       '</div>' +
       '<div class="wk-head" style="margin-bottom:9px">' +
-        '<div><div class="k">주정산 기간 · 월~일</div>' +
-          '<h3>' + weekRange(ws) + (isThis ? ' <span class="tag pos">이번 주</span>' : '') + '</h3></div>' +
+        '<div><div class="k">주정산 기간 · 월~금</div>' +
+          '<h3>' + shortDate(ws) + '–' + shortDate(wa.fri) + (isThis ? ' <span class="tag pos">이번 주</span>' : '') + '</h3></div>' +
         '<div class="wk-nav">' +
           '<button class="ico" data-action="week-prev" aria-label="이전 주">‹</button>' +
           '<button data-action="week-today">이번 주</button>' +
@@ -1606,28 +1687,34 @@
         '</div>' +
       '</div>' +
       '<div class="wpanel">' +
-        '<div class="k">주간 정산 예정액 합계</div>' +
+        '<div class="k">이 주 금요일 주정산액</div>' +
         '<div class="v" id="wMain">' + numWon(wa.amt) + '<small>원</small></div>' +
+        '<label class="wk-amt">' +
+          '<span class="k">금요일 정산액</span>' +
+          '<input type="text" inputmode="numeric" autocomplete="off" value="' + (wa.amt ? numWon(wa.amt) : '') + '" placeholder="0" aria-label="' + friP.m + '월 ' + friP.d + '일 금요일 주정산 금액" data-edit="wamt" data-date="' + wa.fri + '">' +
+          '<span class="u">원</span>' +
+        '</label>' +
         '<div class="row2">' +
-          '<span>총 <b id="wCount">' + wa.n + '개</b></span>' +
+          '<span>월~금 총 <b id="wCount">' + wa.n + '개</b></span>' +
           '<span>·</span>' +
           '<span>판매 <b id="wDays2">' + wa.saleDays + '일</b></span>' +
           '<span>·</span>' +
-          '<span>입력한 정산액 그대로 합산</span>' +
+          '<span>개당 <b id="wUnit2">' + (wa.n && wa.amt ? numWon(avgUnit) + '원' : '—') + '</b></span>' +
         '</div>' +
-        (wa.n || wa.amt ? '' : '<div class="row2" style="color:#7c3aed">아래 날짜 칸에 판매 개수와 당일 정산액을 적어 주세요.</div>') +
-        '<div class="wnote"><span class="wnote-i">✓</span><span>사업자 정산이라 3.3%를 떼지 않고, 입력한 정산액을 그대로 합산합니다.</span></div>' +
+        (wa.amt ? '' : '<div class="row2" id="wAmtHint" style="color:#7c3aed">금요일에 그 주(월~금) 판매분 정산액을 여기에 한 번만 적어 주세요.</div>') +
+        '<div class="wnote"><span class="wnote-i">✓</span><span>사업자 정산이라 3.3%를 떼지 않고, 입력한 정산액을 그대로 씁니다.</span></div>' +
       '</div>' +
       '<div class="tiles">' +
         '<div class="tile"><span class="k">판매일수</span><span class="v" id="wDays">' + wa.saleDays + '<small>일</small></span></div>' +
         '<div class="tile"><span class="k">하루 평균</span><span class="v" id="wAvg">' + perDay + '<small>개</small></span></div>' +
         '<div class="tile"><span class="k">개당 평균 단가</span><span class="v" id="wUnit">' + numWon(avgUnit) + '<small>원</small></span></div>' +
-        '<div class="tile"><span class="k">정산 기록</span><span class="v" id="wRec">' + wa.saleDays + '/7<small>일</small></span></div>' +
+        '<div class="tile"><span class="k">개수 기록</span><span class="v" id="wRec">' + wa.saleDays + '/5<small>일</small></span></div>' +
       '</div>' +
+      '<p class="hint" style="margin:12px 0 5px;font-weight:800;color:#5b21b6">월~금 판매 개수</p>' +
       '<div class="slist">' + rows + '</div>' +
       holLine +
       '<p class="hint" style="margin-top:9px">' +
-        '자동차용품은 시간제가 아니라 <b>판매 개수 + 종류별 정산액</b>으로 주정산합니다. 날짜마다 개수와 그날의 정산액을 적어 주세요. 금액은 날짜를 눌러 개수와 함께 넣을 수도 있고, 여기서 바로 입력해도 저장됩니다.' +
+        '자동차용품은 <b>판매 개수를 월~금 날마다</b> 적고, <b>정산 금액은 금요일 하루</b>에 그 주(월~금) 판매분을 한 번만 적습니다. 위 <b>금요일 정산액</b>이나 금요일 날짜를 눌러 넣어도 같은 값으로 저장됩니다.' +
       '</p>' +
       '<p class="hint" style="margin-top:6px">구매대행·필라테스·스크린골프장은 <a href="#monthly" style="color:#1d4ed8;font-weight:800">월정산</a>에서 주휴수당·3.3% 공제와 함께 봅니다.</p>';
   }
@@ -1639,12 +1726,20 @@
     var perDay = wa.saleDays ? Math.round(wa.n / wa.saleDays * 10) / 10 : 0;
     setText('#wCount', wa.n + '개');
     setText('#wDays2', wa.saleDays + '일');
+    setText('#wUnit2', (wa.n && wa.amt) ? numWon(avgUnit) + '원' : '—');
     var main = $('#wMain');
     if (main) main.innerHTML = numWon(wa.amt) + '<small>원</small>';
     setText('#wDays', wa.saleDays + '일');
     setText('#wAvg', perDay + '개');
     setText('#wUnit', numWon(avgUnit) + '원');
-    setText('#wRec', wa.saleDays + '/7일');
+    setText('#wRec', wa.saleDays + '/5일');
+    var friAmt = $('#wFriAmt');
+    if (friAmt){
+      friAmt.textContent = wa.amt ? won(wa.amt) : '정산 전';
+      friAmt.className = 'samt' + (wa.amt ? '' : ' dim');
+    }
+    var amtHint = $('#wAmtHint');
+    if (amtHint) amtHint.style.display = wa.amt ? 'none' : '';
     renderSummary();
   }
 
@@ -1795,7 +1890,7 @@
         '세전 급여 = 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스). 3.3% 공제는 소득세 3% + 지방소득세 0.3%로 계산(원 미만 절사)하고, 업무별로 끄고 켤 수 있습니다. 기본 시급은 구매대행·필라테스 ' + numWon(MIN_WAGE) + '원, 스크린골프장 ' + numWon(GOLF_WAGE) + '원이니 실제 시급으로 바꿔 주세요.' +
       '</p>' +
       '<div class="wk-sales" style="background:#eef2ff;border-color:#dbe4ff;color:#1e40af">' +
-        '<span>이 달 자동차용품 주정산(사업자 정산) · ' + ma.n + '개 · ' + won(ma.amt) + '</span>' +
+        '<span>이 달 자동차용품 · 월~금 ' + ma.n + '개 · 금요일 주정산 ' + won(ma.amt) + '</span>' +
         '<a href="#weekly" style="color:#1d4ed8;font-weight:800;text-decoration:none">주정산 보기 →</a>' +
       '</div>' +
       '<div class="btn-row">' +
@@ -1926,7 +2021,7 @@
           '<label class="chk"><input type="checkbox" data-edit="holiday"' + (state.settings.holiday ? ' checked' : '') + '><span>적용</span></label></div>' +
         dedRows +
         '<div class="setrow"><span>자동차용품 주정산' +
-          '<span class="d">사업자 정산 · 3.3%를 떼지 않고 입력한 정산액 그대로 합산</span></span>' +
+          '<span class="d">판매 개수는 월~금 날마다 · 정산 금액은 금요일 한 번 · 사업자 정산이라 3.3% 공제 없음</span></span>' +
           '<span class="tag pos">공제 없음</span></div>' +
         '<div class="setrow"><span>필라테스 회원등록 수당' +
           '<span class="d">회원 등록 1건당 5,000~10,000원 · 날짜별로 직접 입력</span></span>' +
@@ -1935,7 +2030,7 @@
       '<div class="sub-block">' +
         '<h3>계산 방식</h3>' +
         '<ul class="bullets">' +
-          '<li><b>주정산(자동차용품)</b>: 판매 개수와 날짜별 정산액을 그대로 더해 월~일 주 단위로 합산합니다. 사업자 정산이라 3.3% 공제 없이 입력한 금액 그대로입니다.</li>' +
+          '<li><b>주정산(자동차용품)</b>: 판매 <b>개수는 월~금 날마다</b> 적고, 정산 <b>금액은 금요일 하루</b>에 그 주(월~금) 판매분을 <b>한 번만</b> 적습니다. 사업자 정산이라 3.3% 공제 없이 입력한 금액 그대로입니다.</li>' +
           '<li><b>월정산(구매대행·필라테스·스크린골프장)</b>: 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스) = 세전 급여, 여기서 3.3%를 빼면 실수령액입니다.</li>' +
           '<li><b>주휴수당</b>: min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 그 주 소정근로일(월~금)에 휴무·결근이 없고 주 15시간 이상일 때 발생합니다.</li>' +
           '<li>구매대행과 자동차용품은 같은 시간(09:00–17:00)에 함께 하는 업무라 총 근무시간에는 한 번만 들어갑니다. 급여는 각각 주정산·월정산으로 따로 계산됩니다.</li>' +
@@ -1981,24 +2076,39 @@
     var edited = !!state.days[k];
     var baseBlocks = groupBlocks(defaultEntries(k));
     var sale = daySale(k);
+    var sheetWd = wdOf(k);
+    var isFri = sheetWd === 5;
+    var isWeekend = sheetWd === 0 || sheetWd === 6;
+    var sheetWeek = weekAuto(mondayOf(k));
+    var showSales = !isWeekend || sale.n > 0 || sale.amt > 0;
 
-    var salesCard = '<div class="sales-card">' +
-      '<div class="sales-head"><span>자동차용품 판매</span><b><span data-sales-num>' + sale.n + '</span><small>개</small></b></div>' +
-      '<div class="sales-row">' +
-        '<button class="sq" data-action="sales-delta" data-d="-1">−1</button>' +
-        '<button class="sq" data-action="sales-delta" data-d="1">+1</button>' +
-        '<button class="sq" data-action="sales-delta" data-d="5">+5</button>' +
-        '<button class="sq" data-action="sales-delta" data-d="10">+10</button>' +
-        '<label class="sales-input"><input type="number" inputmode="numeric" min="0" value="' + (sale.n ? sale.n : '') + '" placeholder="0" aria-label="판매 개수" data-edit="sale-n"><span>개</span></label>' +
-      '</div>' +
-      '<label class="sales-amt">' +
-        '<span class="k">당일 정산액</span>' +
-        '<input type="text" inputmode="numeric" autocomplete="off" value="' + (sale.amt ? numWon(sale.amt) : '') + '" placeholder="0" aria-label="당일 정산액" data-edit="sale-amt">' +
-        '<span class="u">원</span>' +
-      '</label>' +
-      '<div class="sales-line"><span>개당 평균</span><b data-sale-unit>' + (sale.n && sale.amt ? won(Math.round(sale.amt / sale.n)) : '—') + '</b></div>' +
-      '<p class="hint" style="margin-top:6px;color:#6d28d9">종류별 정산액이 달라 그날의 정산액을 직접 적습니다. 이 금액이 주정산 합계에 들어갑니다.</p>' +
-    '</div>';
+    var salesCard = '';
+    if (showSales){
+      var saleBtns =
+        '<div class="sales-row">' +
+          '<button class="sq" data-action="sales-delta" data-d="-1">−1</button>' +
+          '<button class="sq" data-action="sales-delta" data-d="1">+1</button>' +
+          '<button class="sq" data-action="sales-delta" data-d="5">+5</button>' +
+          '<button class="sq" data-action="sales-delta" data-d="10">+10</button>' +
+          '<label class="sales-input"><input type="number" inputmode="numeric" min="0" value="' + (sale.n ? sale.n : '') + '" placeholder="0" aria-label="판매 개수" data-edit="sale-n"><span>개</span></label>' +
+        '</div>';
+      salesCard = '<div class="sales-card">' +
+        '<div class="sales-head"><span>자동차용품 판매 개수' + (isFri ? ' · 금' : '') + '</span><b><span data-sales-num>' + sale.n + '</span><small>개</small></b></div>' +
+        saleBtns +
+        (isFri
+          ? '<label class="sales-amt">' +
+              '<span class="k">이번 주(월~금) 정산액</span>' +
+              '<input type="text" inputmode="numeric" autocomplete="off" value="' + (sale.amt ? numWon(sale.amt) : '') + '" placeholder="0" aria-label="이번 주 금요일 주정산 금액" data-edit="sale-amt">' +
+              '<span class="u">원</span>' +
+            '</label>' +
+            '<div class="sales-line"><span>이번 주 월~금 <b data-week-count>' + sheetWeek.n + '개</b></span><b data-sale-unit>' + ((sheetWeek.n && sale.amt) ? '개당 ' + won(Math.round(sale.amt / sheetWeek.n)) : '—') + '</b></div>' +
+            '<p class="hint" style="margin-top:6px;color:#6d28d9">금요일 하루에 이번 주(월~금) 판매분 정산액을 한 번만 적습니다. 이 금액이 그 주 주정산액이 됩니다.</p>'
+          : '<div class="sales-line"><span>이번 주 월~금</span><b data-week-count>' + sheetWeek.n + '개</b></div>' +
+            '<p class="hint" style="margin-top:6px;color:#6d28d9">' + (isWeekend
+              ? '판매 개수와 정산액은 월~금에 적습니다. 이 날짜는 근무 시간만 고칠 수 있어요.'
+              : '개수는 월~금 날마다 적고, 정산 금액은 금요일에 그 주 판매분을 한 번만 입력합니다.') + '</p>') +
+      '</div>';
+    }
 
     var pilInc = dayPilInc(k);
     var hasPil = entries.some(function(e){ return e.job === 'pilates'; });
@@ -2244,10 +2354,14 @@
   function updateSheetSale(){
     if (!ui.sheetDate) return;
     var sale = daySale(ui.sheetDate);
+    var wk = weekAuto(mondayOf(ui.sheetDate));
     var numEl = $('[data-sales-num]');
     if (numEl) numEl.textContent = String(sale.n);
+    var wcEl = $('[data-week-count]');
+    if (wcEl) wcEl.textContent = wk.n + '개';
     var unitEl = $('[data-sale-unit]');
-    if (unitEl) unitEl.textContent = (sale.n && sale.amt) ? won(Math.round(sale.amt / sale.n)) : '—';
+    if (unitEl) unitEl.textContent = (wk.n && wk.amt) ? '개당 ' + won(Math.round(wk.amt / wk.n)) : '—';
+    if (mondayOf(ui.sheetDate) === mondayOf(ui.weekStart)) refreshWeeklyLive();
   }
 
   /* ---------- CSV / JSON ---------- */
@@ -2262,14 +2376,15 @@
     rows.push(['근무·정산 기록', monthTitle(ym)]);
     rows.push([]);
     rows.push(['[날짜별 근무]']);
-    rows.push(['날짜','요일','업무','시작','종료','휴게(분)','근무시간(시간)','판매개수','당일 정산액(원)','필라테스 회원등록 수당(원)','비고']);
+    rows.push(['날짜','요일','업무','시작','종료','휴게(분)','근무시간(시간)','판매개수','금요일 주정산액(원)','필라테스 회원등록 수당(원)','비고']);
     monthDates(ym).forEach(function(k){
       var entries = dayEntries(k);
       var sale = daySale(k);
       var inc = dayPilInc(k);
+      var friAmt = wdOf(k) === 5 ? (sale.amt || '') : '';   // 주정산 금액은 그 주 금요일 칸에만
       if (!entries.length){
-        if (unionMin(defaultEntries(k)) > 0 || sale.n || sale.amt || inc){
-          rows.push([k, DAYS[wdOf(k)], '휴무', '', '', '0', '0', sale.n || '', sale.amt || '', inc || '', '']);
+        if (unionMin(defaultEntries(k)) > 0 || sale.n || friAmt || inc){
+          rows.push([k, DAYS[wdOf(k)], '휴무', '', '', '0', '0', sale.n || '', friAmt, inc || '', '']);
         }
         return;
       }
@@ -2280,14 +2395,14 @@
         var j = jobById(e.job);
         rows.push([
           k, DAYS[wdOf(k)], j ? j.name : e.job, e.start, e.end, (brkMinOf(e) || ''), hrs(effMin(e)),
-          i === 0 ? (sale.n || '') : '', i === 0 ? (sale.amt || '') : '', i === incRow ? (inc || '') : '', e.note || ''
+          i === 0 ? (sale.n || '') : '', i === 0 ? friAmt : '', i === incRow ? (inc || '') : '', e.note || ''
         ]);
       });
     });
 
     rows.push([]);
-    rows.push(['[주정산 · 자동차용품 판매] (월요일이 속한 주 기준 · 사업자 정산, 3.3% 공제 없음)']);
-    rows.push(['주 시작','주 종료','판매개수','정산액(원)']);
+    rows.push(['[주정산 · 자동차용품 판매] (월~금 개수 · 금요일 주정산 1회 · 사업자 정산, 3.3% 공제 없음)']);
+    rows.push(['주 시작','주 종료','월~금 판매개수','금요일 주정산액(원)']);
     weeksOfMonth(ym).forEach(function(ws){
       var wa = weekAuto(ws);
       var d = weekDatesFrom(ws);
@@ -2334,7 +2449,7 @@
     }
 
     rows.push([]);
-    rows.push(['※ 자동차용품은 판매 개수 + 당일 정산액으로 주정산하며, 사업자 정산이라 3.3%를 떼지 않고 입력한 금액 그대로 합산합니다.']);
+    rows.push(['※ 자동차용품은 판매 개수를 월~금 날마다 적고, 정산 금액은 그 주 금요일에 한 번(월~금 판매분) 적습니다. 사업자 정산이라 3.3%를 떼지 않고 입력한 금액 그대로입니다.']);
     rows.push(['※ 구매대행·필라테스·스크린골프장은 근무시간 × 시급 + 주휴수당 + 회원등록 수당(필라테스)을 월정산하고 3.3%를 공제합니다.']);
     rows.push(['※ 구매대행과 자동차용품은 같은 시간대(09:00–17:00) 근무라 근무시간 합계에는 한 번만 들어갑니다.']);
     rows.push(['※ 구매대행은 09:00–17:00 한 칸에서 점심·휴게(기본 12:00–13:00 1시간)를 뺀 하루 7시간으로 계산합니다. 휴게는 날짜별 편집 시트에서 바꿀 수 있습니다.']);
@@ -2369,6 +2484,7 @@
   function jsonData(){
     var ym = ui.month;
     var wa = weekAuto(ui.weekStart);
+    var ma = monthAuto(ym);
     var mt = monthlyTotal(ym);
     return {
       app: 'work-dashboard',
@@ -2379,8 +2495,11 @@
         month: ym,
         weekStart: wa.ws,
         weeklyAuto: {
-          count: wa.n, amount: wa.amt, days: wa.saleDays, tax: 'none', note: '사업자 정산 · 3.3% 공제 없이 입력한 정산액 그대로'
+          count: wa.n, amount: wa.amt, amountSet: wa.amt > 0, friday: wa.fri,
+          days: wa.saleDays, mode: 'count-daily-mon-fri / settle-friday',
+          tax: 'none', note: '판매 개수는 월~금 날마다, 정산 금액은 금요일 한 번 · 사업자 정산이라 입력한 금액 그대로'
         },
+        monthSales: { count: ma.n, fridaySettlement: ma.amt, weeksWithSettlement: ma.weeks },
         monthly: {
           items: mt.items.map(function(s){
             return {
@@ -2572,6 +2691,17 @@
       refreshWeeklyLive();
       return;
     }
+    if (kind === 'wamt'){
+      var wkKey = el.getAttribute('data-date');
+      if (!wkKey) return;
+      var wkAmt = Math.max(0, Math.round(Number(digits(el.value)) || 0));
+      setWeekAmt(wkKey, wkAmt);
+      save();
+      el.value = wkAmt ? numWon(wkAmt) : '';
+      refreshWeeklyLive();
+      renderToday();
+      return;
+    }
     if (kind === 'sale-n' || kind === 'sale-amt'){
       if (!ui.sheetDate) return;
       var cs = daySale(ui.sheetDate);
@@ -2665,6 +2795,15 @@
       refreshWeeklyLive();
       return;
     }
+    if (kind === 'wamt'){
+      var wkKey2 = el.getAttribute('data-date');
+      if (!wkKey2) return;
+      var wkAmt2 = Math.max(0, Math.round(Number(digits(el.value)) || 0));
+      setWeekAmt(wkKey2, wkAmt2);
+      saveSoon();
+      refreshWeeklyLive();
+      return;
+    }
     if (kind === 'sale-n' || kind === 'sale-amt'){
       if (!ui.sheetDate) return;
       var cs = daySale(ui.sheetDate);
@@ -2734,6 +2873,7 @@
           }
           var next = normalizeState(incoming);
           if (!next.jobs.length) throw new Error('empty');
+          applySeed(next);
           if (!next.seedVersion) next.seedVersion = SEED_VERSION;
           var ok = window.confirm('지금 기록을 복원한 파일 내용으로 바꿉니다.\n현재 기록은 덮어씌워집니다. 계속할까요?');
           if (!ok) return;
@@ -2762,7 +2902,9 @@
   }
   if (seededNow){
     save();
-    toast(seededNow === 'migrate'
+    toast(seededNow === 'week'
+      ? '자동차용품 주정산을 금요일 한 번 입력으로 바꿨습니다 (개수는 월~금 날마다)'
+      : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 = 하루 7시간)'
       : '11월 실제 근무 기록(11/28까지)을 채웠습니다');
   }
@@ -2773,6 +2915,10 @@
     ui: ui,
     weekAuto: weekAuto,
     monthAuto: monthAuto,
+    weekSaleDate: weekSaleDate,
+    weekSaleAmt: weekSaleAmt,
+    setWeekAmt: setWeekAmt,
+    migrateWeekAmounts: migrateWeekAmounts,
     weekHoliday: weekHoliday,
     jobMonth: jobMonth,
     monthlyTotal: monthlyTotal,
