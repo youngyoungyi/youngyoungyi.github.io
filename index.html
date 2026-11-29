@@ -329,6 +329,12 @@
   .tilde{color:#94a3b8;font-weight:700;flex:0 0 auto;font-size:12px}
   .mini-x{flex:0 0 auto;height:40px;padding:0 10px;border-radius:10px;background:#fff1f4;color:#be123c;font-size:11.5px;font-weight:800}
   .mini-x:active{background:#ffe4ea}
+  .blk-brk{display:flex;align-items:center;gap:6px;margin-top:7px;background:#f5f3ff;border:1px solid #ede9fe;border-radius:11px;padding:6px 8px;font-size:11.5px;font-weight:800;color:#6d28d9;letter-spacing:-.03em}
+  .blk-brk span{flex:0 0 auto}
+  .blk-brk select{height:34px;border-radius:8px;border:1px solid #ddd6fe;background:#fff;font-size:13px;font-weight:700;padding:0 4px;color:#4c1d95}
+  .blk-brk input[type=time]{height:34px;border-radius:8px;border:1px solid #ddd6fe;background:#fff;font-size:13px;padding:0 4px;min-width:0;flex:0 1 92px;color:#4c1d95}
+  .blk-brk input[type=time]:disabled{opacity:.45}
+  .blk-brk b{margin-left:auto;color:#4c1d95;font-variant-numeric:tabular-nums;white-space:nowrap}
   .blk-quick{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:7px}
   .blk-quick button{height:38px;border-radius:10px;background:#f1f5f9;font-size:12.5px;font-weight:800;color:#334155;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
   .blk-quick button:active{background:#e2e8f0;transform:scale(.97)}
@@ -536,18 +542,50 @@
   }
   function endAbs(e){ var s = tmin(e.start), t = tmin(e.end); return t <= s ? t + 1440 : t; }
   function durMin(e){ return endAbs(e) - tmin(e.start); }
-  function unionMin(list){
-    var iv = list.map(function(e){ return [tmin(e.start), endAbs(e)]; })
-                 .sort(function(a,b){ return a[0]-b[0]; });
+  function unionSpan(segs){
+    var iv = segs.slice().sort(function(a,b){ return a[0]-b[0]; });
     var total = 0, cs = null, ce = 0;
     for (var i = 0; i < iv.length; i++){
       var x = iv[i];
+      if (x[1] <= x[0]) continue;
       if (cs === null){ cs = x[0]; ce = x[1]; continue; }
       if (x[0] <= ce){ if (x[1] > ce) ce = x[1]; }
       else { total += ce - cs; cs = x[0]; ce = x[1]; }
     }
     if (cs !== null) total += ce - cs;
     return total;
+  }
+  function unionMin(list){
+    return unionSpan(list.map(function(e){ return [tmin(e.start), endAbs(e)]; }));
+  }
+  /* 휴게(점심) 시간 — 한 칸 안에 들어 있는 빼는 시간 */
+  function brkMinOf(e){ return Math.max(0, Math.round(Number(e && e.breakMin) || 0)); }
+  function brkSpan(e){
+    var bm = brkMinOf(e);
+    if (!bm) return null;
+    var st = tmin(e.start), en = endAbs(e);
+    var bmin = Math.min(bm, Math.max(0, en - st - 10));
+    if (!bmin) return null;
+    var bs = e.breakStart ? tmin(e.breakStart) : null;
+    if (bs !== null){
+      while (bs < st) bs += 1440;
+      var be = bs + bmin;
+      if (bs > st && be < en) return { s:bs, e:be, min:bmin };
+    }
+    return { s:null, e:null, min:bmin };     // 위치를 모르면 합계에서만 뺀다
+  }
+  function effMin(e){
+    var b = brkSpan(e);
+    return Math.max(0, durMin(e) - (b ? b.min : 0));
+  }
+  function unionEffMin(list){
+    var segs = [], loose = 0;
+    list.forEach(function(e){
+      var b = brkSpan(e), st = tmin(e.start), en = endAbs(e);
+      if (b && b.s !== null){ segs.push([st, b.s]); segs.push([b.e, en]); }
+      else { segs.push([st, en]); if (b) loose += b.min; }
+    });
+    return Math.max(0, unionSpan(segs) - loose);
   }
   function fmtH(min){
     var h = Math.round(min / 6) / 10;       // 0.1시간 단위
@@ -664,7 +702,12 @@
         if (Array.isArray(d.entries)){
           rec.entries = d.entries
             .filter(function(e){ return e && e.job && e.start && e.end; })
-            .map(function(e){ return { job:String(e.job), start:e.start, end:e.end, note:e.note || '' }; });
+            .map(function(e){
+              var out = { job:String(e.job), start:e.start, end:e.end, note:e.note || '' };
+              var bm = Math.max(0, Math.round(Number(e.breakMin) || 0));
+              if (bm > 0){ out.breakMin = bm; if (e.breakStart) out.breakStart = e.breakStart; }
+              return out;
+            });
         }
         var sale = d.sale || (d.salesN !== undefined || d.salesAmt !== undefined ? { n:d.salesN, amt:d.salesAmt } : null);
         var n = Math.max(0, Math.round(Number(sale && sale.n) || 0));
@@ -710,26 +753,59 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 1;
-  function seedRow(job, start, end, note){ return { job:job, start:start, end:end, note:note || '' }; }
+  var SEED_VERSION = 2;
+  function seedRow(job, start, end, note, breakMin, breakStart){
+    var r = { job:job, start:start, end:end, note:note || '' };
+    if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
+    return r;
+  }
   var SEED_DAYS = {
     // 11/5(목) 필라테스 휴무 → 11/6(금) 대체근무 2시간 30분
     '2026-11-05': { entries: [ seedRow('auto','09:00','17:00','필라테스 휴무 (11/6 대체근무)') ] },
     '2026-11-06': { entries: [ seedRow('auto','09:00','17:00'), seedRow('pilates','19:00','21:30','11/5 휴무 대체근무') ] },
     // 11/19(목) 필라테스 1시간 연장 (3h → 4h)
     '2026-11-19': { entries: [ seedRow('auto','09:00','17:00'), seedRow('pilates','18:00','22:00','1시간 연장') ] },
-    // 11/23(월)~11/27(금) 구매대행 시작 · 하루 7시간(09:00–17:00, 점심 1시간 제외)
-    '2026-11-23': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00','구매대행 시작'), seedRow('buy','13:00','17:00','점심 12:00–13:00 제외'), seedRow('pilates','19:00','22:00','') ] },
-    '2026-11-24': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00',''), seedRow('pilates','18:00','21:00','') ] },
-    '2026-11-25': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00',''), seedRow('pilates','19:00','22:00','') ] },
-    '2026-11-26': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00',''), seedRow('pilates','18:00','21:00','') ] },
-    '2026-11-27': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00','') ] }
+    // 11/23(월)~11/27(금) 구매대행 시작 · 09:00–17:00 한 칸, 점심 12:00–13:00 1시간 제외(하루 7시간)
+    '2026-11-23': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','구매대행 시작 · 점심 1시간 제외',60,'12:00'), seedRow('pilates','19:00','22:00','') ] },
+    '2026-11-24': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','점심 1시간 제외',60,'12:00'), seedRow('pilates','18:00','21:00','') ] },
+    '2026-11-25': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','점심 1시간 제외',60,'12:00'), seedRow('pilates','19:00','22:00','') ] },
+    '2026-11-26': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','점심 1시간 제외',60,'12:00'), seedRow('pilates','18:00','21:00','') ] },
+    '2026-11-27': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','17:00','점심 1시간 제외',60,'12:00') ] }
   };
+  /* seedVersion 1에서 저장된 구매대행 두 칸(09:00–12:00 + 13:00–17:00)을
+     한 칸(09:00–17:00, 점심 1시간 제외)으로 합친다.
+     사용자가 시간을 직접 고친 날(두 칸 시각이 정확히 이 짝이 아닌 날)은 건드리지 않는다. */
+  function mergeBuySplit(st){
+    var changed = 0;
+    Object.keys(st.days || {}).forEach(function(k){
+      var d = st.days[k];
+      if (!d || !Array.isArray(d.entries)) return;
+      var idx = [];
+      d.entries.forEach(function(e, i){ if (e && e.job === 'buy' && !brkMinOf(e)) idx.push(i); });
+      if (idx.length !== 2) return;
+      var a = d.entries[idx[0]], b = d.entries[idx[1]];
+      var pair = [a.start + '-' + a.end, b.start + '-' + b.end].sort().join('|');
+      if (pair !== '09:00-12:00|13:00-17:00') return;
+      var notes = [a.note, b.note].filter(function(x){ return x; });
+      var merged = { job:'buy', start:'09:00', end:'17:00', note:notes.join(' · '),
+                     breakMin:60, breakStart:'12:00' };
+      var out = [];
+      d.entries.forEach(function(e, i){
+        if (i === idx[0]) out.push(merged);
+        else if (i === idx[1]) return;
+        else out.push(e);
+      });
+      d.entries = out;
+      changed++;
+    });
+    return changed;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
     if (prev >= SEED_VERSION) return false;
     st.days = (st.days && typeof st.days === 'object') ? st.days : {};
+    if (prev < 2) mergeBuySplit(st);
     Object.keys(SEED_DAYS).forEach(function(k){
       var d = st.days[k];
       if (!d){ st.days[k] = JSON.parse(JSON.stringify(SEED_DAYS[k])); return; }
@@ -825,10 +901,12 @@
       var t = j.template[wd];
       if (!(t && t.on && t.start && t.end)) return;
       var brk = j.brk;
-      if (brk && brk.on && brk.start && brk.end &&
-          tmin(brk.start) > tmin(t.start) && tmin(brk.end) < tmin(t.end)){
-        out.push({ job:j.id, start:t.start, end:brk.start, note:'' });
-        out.push({ job:j.id, start:brk.end, end:t.end, note:'' });
+      var brkOn = !!(brk && brk.on && brk.start && brk.end &&
+                     tmin(brk.start) > tmin(t.start) && tmin(brk.end) < tmin(t.end));
+      if (brkOn){
+        // 한 칸으로 두고 휴게(점심) 시간만 빼는 방식 (예: 09:00–17:00 · 점심 1시간 제외 = 7시간)
+        out.push({ job:j.id, start:t.start, end:t.end, note:'',
+                   breakMin: tmin(brk.end) - tmin(brk.start), breakStart: brk.start });
       } else {
         out.push({ job:j.id, start:t.start, end:t.end, note:'' });
       }
@@ -849,7 +927,9 @@
     if (!d) d = state.days[k] = {};
     if (!Array.isArray(d.entries)){
       d.entries = defaultEntries(k).map(function(e){
-        return { job:e.job, start:e.start, end:e.end, note:e.note || '' };
+        var c = { job:e.job, start:e.start, end:e.end, note:e.note || '' };
+        if (brkMinOf(e)){ c.breakMin = brkMinOf(e); c.breakStart = e.breakStart || '12:00'; }
+        return c;
       });
     }
     return d;
@@ -860,14 +940,18 @@
       var key = e.start + '|' + e.end;
       var g = map[key];
       if (!g){
-        g = { start:e.start, end:e.end, s:tmin(e.start), e:endAbs(e), min:durMin(e), indices:[], jobs:[], note:'' };
+        g = { start:e.start, end:e.end, s:tmin(e.start), e:endAbs(e), min:durMin(e), effMin:durMin(e),
+              brkMin:0, brkStart:'', list:[], indices:[], jobs:[], note:'' };
         map[key] = g; list.push(g);
       }
       g.indices.push(i);
+      g.list.push(e);
+      if (brkMinOf(e) > g.brkMin){ g.brkMin = brkMinOf(e); g.brkStart = e.breakStart || ''; }
       if (g.jobs.indexOf(e.job) === -1) g.jobs.push(e.job);
       if (e.note && !g.note) g.note = e.note;
     });
     list.sort(function(a,b){ return a.s - b.s; });
+    list.forEach(function(g){ g.effMin = unionEffMin(g.list); });
     return list;
   }
   function assignLanes(blocks){
@@ -953,9 +1037,9 @@
     return k < todayKey() || !!state.days[k];
   }
   function jobMinutes(id, k){
-    return unionMin(dayEntries(k).filter(function(e){ return e.job === id; }));
+    return unionEffMin(dayEntries(k).filter(function(e){ return e.job === id; }));
   }
-  function dayMinutes(k){ return unionMin(dayEntries(k)); }
+  function dayMinutes(k){ return unionEffMin(dayEntries(k)); }
 
   /* =========================================================
      계산 — 자동차용품 주정산
@@ -1123,7 +1207,7 @@
     var min = 0, base = 0, days = 0;
     dates.forEach(function(k){
       var m = dayMinutes(k);
-      min += m; base += unionMin(defaultEntries(k));
+      min += m; base += unionEffMin(defaultEntries(k));
       if (m > 0) days++;
     });
     return { min:min, base:base, days:days };
@@ -1165,6 +1249,16 @@
     jobs.forEach(function(id){ var j = jobById(id); if (j) c.push(j.color); });
     return c.length > 1 ? c[1] : blockColor(jobs);
   }
+  /* 휴게(점심) 표시 — 예: "점심 1시간 제외" */
+  function blockBrkNote(b){
+    if (!b || !b.brkMin) return '';
+    return '점심 ' + fmtH(b.brkMin) + ' 제외';
+  }
+  /* 한 칸의 표시 시간 — 한 업무만 있으면 휴게를 뺀 실근무 */
+  function blockDurTxt(b){
+    var note = (b.brkMin && b.jobs.length === 1) ? blockBrkNote(b) : '';
+    return (note ? note + ' · ' : '') + fmtH(b.effMin);
+  }
 
   /* =========================================================
      렌더 · 상단 / 오늘
@@ -1182,8 +1276,8 @@
     var k = todayKey(), p = parseKey(k);
     var entries = dayEntries(k);
     var blocks = groupBlocks(entries);
-    var dayMin = unionMin(entries);
-    var baseMin = unionMin(defaultEntries(k));
+    var dayMin = unionEffMin(entries);
+    var baseMin = unionEffMin(defaultEntries(k));
     var delta = dayMin - baseMin;
     var ws = mondayOf(k);
     var wh = weekHours(ws);
@@ -1194,12 +1288,14 @@
       var c = blockColor(b.jobs), c2 = blockColor2(b.jobs);
       var grad = b.jobs.length > 1 ? 'linear-gradient(90deg,' + c + ',' + c2 + ')' : c;
       var tag = b.jobs.length > 1 ? '<span class="hero-tag">동시 진행</span>' : '';
+      var subTxt = info.sub;
+      if (b.jobs.length > 1 && b.brkMin) subTxt = (subTxt ? subTxt + ' · ' : '') + '구매대행 ' + blockBrkNote(b);
       return '<div class="hero-row">' +
         '<span class="hero-dot" style="background:' + grad + '"></span>' +
         '<div style="min-width:0">' +
           '<div class="hero-job">' + esc(info.main) + tag + '</div>' +
-          (info.sub ? '<div class="hero-sub">' + esc(info.sub) + '</div>' : '') +
-          '<div class="hero-time">' + b.start + ' – ' + b.end + ' · ' + fmtH(b.min) + '</div>' +
+          (subTxt ? '<div class="hero-sub">' + esc(subTxt) + '</div>' : '') +
+          '<div class="hero-time">' + b.start + ' – ' + b.end + ' · ' + blockDurTxt(b) + '</div>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -1312,8 +1408,10 @@
           ? 'linear-gradient(160deg,' + rgba(c, .18) + ',' + rgba(c2, .18) + ')'
           : rgba(c, .15);
         var info = blockInfo(b.jobs);
-        var timeTxt = hgt >= 34 ? '<small>' + b.start + '–' + b.end + '</small>' : '';
-        var subTxt = (info.sub && hgt >= 52) ? '<em>' + esc(info.sub) + '</em>' : '';
+        var timeTxt = hgt >= 34 ? '<small>' + b.start + '–' + b.end + (hgt >= 46 ? '<br>' + fmtH(b.effMin) : '') + '</small>' : '';
+        var subTxtStr = info.sub;
+        if (b.brkMin) subTxtStr = (subTxtStr ? subTxtStr + ' · ' : '') + blockBrkNote(b);
+        var subTxt = (subTxtStr && hgt >= 64) ? '<em>' + esc(subTxtStr) + '</em>' : '';
         return '<div class="tt-block" style="top:' + top + 'px;height:' + hgt + 'px;left:calc(' + left + '% + 1px);width:calc(' + width + '% - 2px);--c:' + c + ';--cb:' + bg + '">' +
           esc(info.main) + subTxt + timeTxt + '</div>';
       }).join('');
@@ -1343,7 +1441,7 @@
       '<div class="legend">' + legend + '</div>' +
       '<p class="hint" style="margin-top:9px">' +
         (mode === 'base' ? '기본 시간표입니다.' : '이번 주 실제 기록입니다.') +
-        ' 09:00–17:00 구매대행은 자동차용품 CS와 같은 시간대라 두 업무가 겹쳐 보입니다. 구매대행은 점심 12:00–13:00을 뺀 3시간+4시간(하루 7시간)으로 나눠 표시하고, 하루 근무시간 합계는 겹치는 시간을 한 번만 더합니다.' +
+        ' 구매대행은 09:00–17:00 <b>한 칸</b>으로 보고, 그중 점심 12:00–13:00 1시간을 빼서 하루 7시간으로 계산합니다. 자동차용품 CS와 같은 시간대라 하루 근무시간 합계에는 겹치는 시간을 한 번만 더합니다.' +
       '</p>';
   }
 
@@ -1392,8 +1490,8 @@
 
     var html = cells.map(function(c){
       var entries = dayEntries(c.k);
-      var min = unionMin(entries);
-      var base = unionMin(defaultEntries(c.k));
+      var min = unionEffMin(entries);
+      var base = unionEffMin(defaultEntries(c.k));
       var off = entries.length === 0 && base > 0;
       var seen = {}, dots = '';
       entries.forEach(function(e){
@@ -1785,7 +1883,7 @@
           '<label class="chk bare" style="margin-bottom:7px"><input type="checkbox" data-edit="job-enabled" data-job="' + j.id + '"' + (j.enabled ? ' checked' : '') + '><span>이 업무 사용</span></label>' +
           (j.brk || j.startDate
             ? '<p class="hint" style="margin-bottom:7px">' +
-                (j.brk ? '점심 ' + j.brk.start + '–' + j.brk.end + ' 1시간 제외 · 하루 ' + hoursNum(unionMin([{ start:j.template[1].start, end:j.template[1].end }]) - ((tmin(j.brk.end) - tmin(j.brk.start)) || 0)) + '시간' : '') +
+                (j.brk ? '점심 ' + j.brk.start + '–' + j.brk.end + ' ' + hoursNum(tmin(j.brk.end) - tmin(j.brk.start)) + '시간 제외 · 하루 ' + hoursNum(unionMin([{ start:j.template[1].start, end:j.template[1].end }]) - ((tmin(j.brk.end) - tmin(j.brk.start)) || 0)) + '시간' : '') +
                 (j.startDate ? (j.brk ? ' · ' : '') + j.startDate + '부터 적용' : '') +
               '</p>' : '') +
           rows +
@@ -1830,8 +1928,9 @@
           '<li><b>월정산(구매대행·필라테스·스크린골프장)</b>: 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스) = 세전 급여, 여기서 3.3%를 빼면 실수령액입니다.</li>' +
           '<li><b>주휴수당</b>: min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 그 주 소정근로일(월~금)에 휴무·결근이 없고 주 15시간 이상일 때 발생합니다.</li>' +
           '<li>구매대행과 자동차용품은 같은 시간(09:00–17:00)에 함께 하는 업무라 총 근무시간에는 한 번만 들어갑니다. 급여는 각각 주정산·월정산으로 따로 계산됩니다.</li>' +
+          '<li><b>구매대행 점심·휴게</b>: 구매대행은 09:00–17:00을 <b>한 칸</b>으로 두고 그중 점심 1시간(기본 12:00–13:00)을 빼 하루 7시간으로 셉니다. 날짜를 눌러 연 편집 시트의 구매대행 칸에서 0분·30분·1시간·1시간 30분 중에 고르거나 시작 시각을 바꿀 수 있어, 나중에 급여명세서가 8시간(점심 포함)이면 그 날만 0분으로 바꾸면 됩니다.</li>' +
           '<li>기록하지 않은 날은 기본 시간표대로 근무한 것으로 계산됩니다. 쉬는 날은 그 날짜를 눌러 ‘휴무로 표시’를 해 주세요.</li>' +
-          '<li><b>구매대행</b>: 2026-11-23부터 · 월~금 09:00–17:00 중 점심 12:00–13:00을 뺀 <b>하루 7시간</b>, 주휴수당 별도, 3.3% 공제. 11/22 이전 날짜는 시작 전이라 계산하지 않습니다.</li>' +
+          '<li><b>구매대행</b>: 2026-11-23부터 · 월~금 09:00–17:00 한 칸에서 점심 12:00–13:00 1시간을 뺀 <b>하루 7시간</b>, 주휴수당 별도, 3.3% 공제. 11/22 이전 날짜는 시작 전이라 계산하지 않습니다.</li>' +
           '<li>3.3% 공제는 세전 급여 × 3.3%를 <b>원 미만 절사</b>해 뺀 금액이 실수령액입니다.</li>' +
           '<li>기본 시급은 구매대행·필라테스 ' + numWon(MIN_WAGE) + '원, 스크린골프장 ' + numWon(GOLF_WAGE) + '원으로 시작합니다. 월정산 카드에서 실제 시급으로 바꿔 주세요.</li>' +
         '</ul>' +
@@ -1865,8 +1964,8 @@
 
     var entries = dayEntries(k);
     var blocks = groupBlocks(entries);
-    var dayMin = unionMin(entries);
-    var baseMin = unionMin(defaultEntries(k));
+    var dayMin = unionEffMin(entries);
+    var baseMin = unionEffMin(defaultEntries(k));
     var delta = dayMin - baseMin;
     var edited = !!state.days[k];
     var baseBlocks = groupBlocks(defaultEntries(k));
@@ -1908,6 +2007,23 @@
     var blocksHtml = blocks.map(function(b, bi){      var info = blockInfo(b.jobs);
       var c = blockColor(b.jobs), c2 = blockColor2(b.jobs);
       var tag = b.jobs.length > 1 ? '<span class="tag">' + esc(info.sub) + '</span>' : '';
+      /* 휴게(점심) — 구매대행 칸에는 하루 몇 분을 빼는지 고를 수 있게 둔다 */
+      var brkRow = '';
+      b.indices.forEach(function(i){
+        var e = entries[i];
+        if (!e || (e.job !== 'buy' && !brkMinOf(e))) return;
+        var cur = brkMinOf(e);
+        var opts = [0,30,60,90].map(function(m){
+          return '<option value="' + m + '"' + (cur === m ? ' selected' : '') + '>' + (m ? fmtH(m) : '없음') + '</option>';
+        }).join('');
+        if ([0,30,60,90].indexOf(cur) === -1) opts += '<option value="' + cur + '" selected>' + fmtH(cur) + '</option>';
+        brkRow += '<div class="blk-brk">' +
+          '<span>' + esc(jobById(e.job) ? jobById(e.job).short : e.job) + ' 점심·휴게</span>' +
+          '<select data-edit="entry-break" data-i="' + i + '" aria-label="휴게시간">' + opts + '</select>' +
+          '<input type="time" value="' + (e.breakStart || '12:00') + '" data-edit="entry-break-start" data-i="' + i + '" aria-label="휴게 시작 시간"' + (cur ? '' : ' disabled') + '>' +
+          '<b>' + (cur ? '실근무 ' + fmtH(Math.max(0, durMin(e) - cur)) : fmtH(durMin(e))) + '</b>' +
+        '</div>';
+      });
       var splitKey = k + '|' + b.start + '|' + b.end;
       var splitHtml = '';
       if (b.indices.length > 1){
@@ -1930,7 +2046,7 @@
         '<div class="blk-top">' +
           '<div class="blk-jobs"><span class="dot" style="background:' + (b.jobs.length > 1 ? 'linear-gradient(90deg,' + c + ',' + c2 + ')' : c) + '"></span>' +
             '<b>' + esc(info.main) + '</b>' + tag + '</div>' +
-          '<span class="blk-dur">' + fmtH(b.min) + '</span>' +
+          '<span class="blk-dur">' + blockDurTxt(b) + '</span>' +
         '</div>' +
         '<div class="blk-time">' +
           '<input type="time" value="' + b.start + '" data-edit="block-time" data-b="' + bi + '" data-field="start" aria-label="시작 시간">' +
@@ -1938,6 +2054,7 @@
           '<input type="time" value="' + b.end + '" data-edit="block-time" data-b="' + bi + '" data-field="end" aria-label="종료 시간">' +
           '<button class="mini-x" data-action="block-remove" data-b="' + bi + '">빼기</button>' +
         '</div>' +
+        brkRow +
         '<div class="blk-quick">' +
           '<button data-action="block-adjust" data-b="' + bi + '" data-d="-60">−1시간</button>' +
           '<button data-action="block-adjust" data-b="' + bi + '" data-d="-30">−30분</button>' +
@@ -2000,7 +2117,7 @@
             '<button class="btn soft" data-action="reset-day">기본 일정으로</button>' +
             '<button class="btn danger" data-action="day-off">휴무로 표시</button>' +
           '</div>' +
-          '<p class="sheet-tip">−/+ 버튼은 끝 시간을 기준으로 근무 시간을 늘리거나 줄입니다. 시작·종료 시간을 직접 눌러 고칠 수도 있고, 여러 업무가 겹친 칸은 ‘업무별로 시간 따로 조정’에서 하나씩 바꿀 수 있어요. 변경은 바로 저장됩니다.</p>' +
+          '<p class="sheet-tip">−/+ 버튼은 끝 시간을 기준으로 근무 시간을 늘리거나 줄입니다. 시작·종료 시간을 직접 눌러 고칠 수도 있고, 여러 업무가 겹친 칸은 ‘업무별로 시간 따로 조정’에서 하나씩 바꿀 수 있어요. 구매대행 칸의 <b>점심·휴게</b>에서 1시간을 빼 두면 근무시간과 급여가 실근무(7시간) 기준으로 계산됩니다. 변경은 바로 저장됩니다.</p>' +
         '</div>' +
       '</div>';
 
@@ -2063,6 +2180,25 @@
     e.start = start; e.end = end;
     save(); renderAll();
   }
+  function setEntryBreak(i, minutes, start){
+    if (!ui.sheetDate) return;
+    var entries = ensureDay(ui.sheetDate).entries;
+    var e = entries[i];
+    if (!e) return;
+    var d = durMin(e);
+    if (minutes != null){
+      var m = Math.max(0, Math.round(Number(minutes) || 0));
+      if (m >= d - 10) m = Math.max(0, d - 60);
+      if (m > 0){ e.breakMin = m; if (!e.breakStart) e.breakStart = '12:00'; }
+      else { delete e.breakMin; delete e.breakStart; }
+    }
+    if (start){
+      e.breakStart = start;
+      if (!brkMinOf(e)){ e.breakMin = 60; if (d < 70) e.breakMin = 0; }
+    }
+    save(); renderAll();
+    toast(e.breakMin ? '점심 ' + fmtH(e.breakMin) + ' 제외 → 실근무 ' + fmtH(effMin(e)) : '휴게 없음 → ' + fmtH(effMin(e)));
+  }
   function adjustBlock(b, dMin){
     var list = blocksNow();
     var block = list[b];
@@ -2074,7 +2210,7 @@
     var entries = ensureDay(ui.sheetDate).entries;
     block.indices.forEach(function(i){ entries[i].end = hhmm(newEnd); });
     save(); renderAll();
-    toast(blockInfo(block.jobs).main + ' ' + (dMin > 0 ? '+' : '') + (dMin / 60) + '시간 → ' + fmtH(durMin(test)));
+    toast(blockInfo(block.jobs).main + ' ' + (dMin > 0 ? '+' : '') + (dMin / 60) + '시간 → ' + fmtH(unionEffMin(block.list.map(function(e){ var c = { job:e.job, start:e.start, end:hhmm(newEnd), note:e.note }; if (brkMinOf(e)){ c.breakMin = brkMinOf(e); c.breakStart = e.breakStart; } return c; }))));
   }
   function removeBlock(b){
     var list = blocksNow();
@@ -2115,14 +2251,14 @@
     rows.push(['근무·정산 기록', monthTitle(ym)]);
     rows.push([]);
     rows.push(['[날짜별 근무]']);
-    rows.push(['날짜','요일','업무','시작','종료','근무시간(시간)','판매개수','당일 정산액(원)','필라테스 회원등록 수당(원)','비고']);
+    rows.push(['날짜','요일','업무','시작','종료','휴게(분)','근무시간(시간)','판매개수','당일 정산액(원)','필라테스 회원등록 수당(원)','비고']);
     monthDates(ym).forEach(function(k){
       var entries = dayEntries(k);
       var sale = daySale(k);
       var inc = dayPilInc(k);
       if (!entries.length){
         if (unionMin(defaultEntries(k)) > 0 || sale.n || sale.amt || inc){
-          rows.push([k, DAYS[wdOf(k)], '휴무', '', '', '0', sale.n || '', sale.amt || '', inc || '', '']);
+          rows.push([k, DAYS[wdOf(k)], '휴무', '', '', '0', '0', sale.n || '', sale.amt || '', inc || '', '']);
         }
         return;
       }
@@ -2132,7 +2268,7 @@
       entries.forEach(function(e, i){
         var j = jobById(e.job);
         rows.push([
-          k, DAYS[wdOf(k)], j ? j.name : e.job, e.start, e.end, hrs(durMin(e)),
+          k, DAYS[wdOf(k)], j ? j.name : e.job, e.start, e.end, (brkMinOf(e) || ''), hrs(effMin(e)),
           i === 0 ? (sale.n || '') : '', i === 0 ? (sale.amt || '') : '', i === incRow ? (inc || '') : '', e.note || ''
         ]);
       });
@@ -2190,6 +2326,7 @@
     rows.push(['※ 자동차용품은 판매 개수 + 당일 정산액으로 주정산하며, 사업자 정산이라 3.3%를 떼지 않고 입력한 금액 그대로 합산합니다.']);
     rows.push(['※ 구매대행·필라테스·스크린골프장은 근무시간 × 시급 + 주휴수당 + 회원등록 수당(필라테스)을 월정산하고 3.3%를 공제합니다.']);
     rows.push(['※ 구매대행과 자동차용품은 같은 시간대(09:00–17:00) 근무라 근무시간 합계에는 한 번만 들어갑니다.']);
+    rows.push(['※ 구매대행은 09:00–17:00 한 칸에서 점심·휴게(기본 12:00–13:00 1시간)를 뺀 하루 7시간으로 계산합니다. 휴게는 날짜별 편집 시트에서 바꿀 수 있습니다.']);
     rows.push(['※ 기록하지 않은 날은 기본 시간표로 계산했습니다.']);
     return '\ufeff' + rows.map(function(r){ return r.map(csvCell).join(','); }).join('\r\n');
   }
@@ -2398,6 +2535,8 @@
 
     if (kind === 'block-time'){ setBlockTimes(+el.getAttribute('data-b'), el.getAttribute('data-field'), el.value); return; }
     if (kind === 'entry-time'){ setEntryTime(+el.getAttribute('data-i'), el.getAttribute('data-field'), el.value); return; }
+    if (kind === 'entry-break'){ setEntryBreak(+el.getAttribute('data-i'), el.value, null); return; }
+    if (kind === 'entry-break-start'){ setEntryBreak(+el.getAttribute('data-i'), null, el.value); return; }
     if (kind === 'add-job'){
       var j = jobById(el.value);
       if (!j) return;
@@ -2631,6 +2770,12 @@
     setPilInc: setPilInc,
     monthPilInc: monthPilInc,
     dayEntries: dayEntries,
+    defaultEntries: defaultEntries,
+    jobMinutes: jobMinutes,
+    dayMinutes: dayMinutes,
+    groupBlocks: groupBlocks,
+    mergeBuySplit: mergeBuySplit,
+    effMin: effMin,
     buildCSV: buildCSV,
     jsonData: jsonData,
     setMonth: function(m){ ui.month = m; renderAll(); },
