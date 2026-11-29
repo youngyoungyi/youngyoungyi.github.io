@@ -499,7 +499,8 @@
   var LEGACY_KEY = 'workDashboard.v1';   // 예전 대시보드 키(자동 이전)
   var DAYS = ['일','월','화','수','목','금','토'];
   var ORDER = [1,2,3,4,5,6,0];           // 주간 표시 순서 (월~일)
-  var MIN_WAGE = 10320;                  // 2026년 최저임금 (시급 기본값)
+  var MIN_WAGE = 10320;                  // 2026년 최저임금 (구매대행·필라테스 시급 기본값)
+  var GOLF_WAGE = 12000;                 // 스크린골프장 시급 기본값
   var HOUR_PX = 34;                      // 주간표 1시간 높이(px)
   var DEDUCT = 0.033;                    // 3.3% (소득세 3% + 지방소득세 0.3%)
   var HOLIDAY_MIN = 15 * 60;             // 주휴수당 최소 주간 근무(분)
@@ -592,18 +593,21 @@
     pil[4] = { on:true, start:'18:00', end:'21:00' };   // 목
     return [
       { id:'buy', name:'구매대행', short:'구매대행', color:'#7c3aed', enabled:true,
-        kind:'hourly', rate:MIN_WAGE, template: baseTemplate([1,2,3,4,5], '09:00', '17:00') },
+        kind:'hourly', rate:MIN_WAGE, startDate:'2026-11-23',
+        brk: { on:true, start:'12:00', end:'13:00' },
+        template: baseTemplate([1,2,3,4,5], '09:00', '17:00') },
       { id:'auto', name:'자동차용품 판매', short:'자동차용품', color:'#2563eb', enabled:true,
         kind:'perSale', rate:0, template: baseTemplate([1,2,3,4,5], '09:00', '17:00') },
       { id:'pilates', name:'필라테스 매니저', short:'필라테스', color:'#db2777', enabled:true,
         kind:'hourly', rate:MIN_WAGE, template: pil },
       { id:'golf', name:'스크린골프장', short:'골프장', color:'#0d9488', enabled:true,
-        kind:'hourly', rate:MIN_WAGE, template: baseTemplate([0,6], '12:00', '18:00') }
+        kind:'hourly', rate:GOLF_WAGE, template: baseTemplate([0,6], '12:00', '18:00') }
     ];
   }
   function initialState(){
     return {
       v: 2,
+      seedVersion: 0,
       settings: { holiday:true, ded:{ buy:true, pilates:true, golf:true } },
       jobs: makeJobs(),
       days: {},
@@ -629,13 +633,16 @@
       enabled: !saved || saved.enabled !== false,
       kind: def.kind,
       rate: Math.max(0, Math.round(Number(saved && saved.rate !== undefined ? saved.rate : def.rate) || 0)),
-      template: normTemplate((saved && saved.template) || def.template)
+      template: normTemplate((saved && saved.template) || def.template),
+      startDate: def.startDate || null,
+      brk: def.brk ? { on: def.brk.on !== false, start: def.brk.start, end: def.brk.end } : null
     };
   }
   function normalizeState(s){
     var out = initialState();
     if (!s || typeof s !== 'object') return out;
     if (s.created) out.created = s.created;
+    out.seedVersion = Math.max(0, Number(s.seedVersion) || 0);
     var st = s.settings || {};
     out.settings.holiday = st.holiday !== false;
     out.settings.ded = {
@@ -698,6 +705,48 @@
     };
   }
 
+  /* =========================================================
+     11월 실제 근무 기록 시드 (2026-11-28까지 확정분)
+     - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
+     - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
+     ========================================================= */
+  var SEED_VERSION = 1;
+  function seedRow(job, start, end, note){ return { job:job, start:start, end:end, note:note || '' }; }
+  var SEED_DAYS = {
+    // 11/5(목) 필라테스 휴무 → 11/6(금) 대체근무 2시간 30분
+    '2026-11-05': { entries: [ seedRow('auto','09:00','17:00','필라테스 휴무 (11/6 대체근무)') ] },
+    '2026-11-06': { entries: [ seedRow('auto','09:00','17:00'), seedRow('pilates','19:00','21:30','11/5 휴무 대체근무') ] },
+    // 11/19(목) 필라테스 1시간 연장 (3h → 4h)
+    '2026-11-19': { entries: [ seedRow('auto','09:00','17:00'), seedRow('pilates','18:00','22:00','1시간 연장') ] },
+    // 11/23(월)~11/27(금) 구매대행 시작 · 하루 7시간(09:00–17:00, 점심 1시간 제외)
+    '2026-11-23': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00','구매대행 시작'), seedRow('buy','13:00','17:00','점심 12:00–13:00 제외'), seedRow('pilates','19:00','22:00','') ] },
+    '2026-11-24': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00',''), seedRow('pilates','18:00','21:00','') ] },
+    '2026-11-25': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00',''), seedRow('pilates','19:00','22:00','') ] },
+    '2026-11-26': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00',''), seedRow('pilates','18:00','21:00','') ] },
+    '2026-11-27': { entries: [ seedRow('auto','09:00','17:00'), seedRow('buy','09:00','12:00',''), seedRow('buy','13:00','17:00','') ] }
+  };
+  function applySeed(st){
+    if (!st) return false;
+    var prev = Math.max(0, Number(st.seedVersion) || 0);
+    if (prev >= SEED_VERSION) return false;
+    st.days = (st.days && typeof st.days === 'object') ? st.days : {};
+    Object.keys(SEED_DAYS).forEach(function(k){
+      var d = st.days[k];
+      if (!d){ st.days[k] = JSON.parse(JSON.stringify(SEED_DAYS[k])); return; }
+      // 판매 개수·수당만 적어 둔 날은 근무 시간이 비어 있으므로 시드 근무를 채워 넣는다.
+      // "휴무로 표시"한 날(entries: [])은 그대로 둔다.
+      if (d.entries === undefined) d.entries = JSON.parse(JSON.stringify(SEED_DAYS[k].entries));
+    });
+    // 예전 기본 시급(10,320원) 그대로인 업무만 새 기본값으로 교체 (직접 고친 시급은 보존)
+    if (prev < 1 && Array.isArray(st.jobs)){
+      st.jobs.forEach(function(j){
+        if (j && j.id === 'golf' && Math.round(Number(j.rate) || 0) === MIN_WAGE) j.rate = GOLF_WAGE;
+      });
+    }
+    st.seedVersion = SEED_VERSION;
+    return true;
+  }
+
   var storageOK = (function(){
     try { localStorage.setItem('__wd_test__','1'); localStorage.removeItem('__wd_test__'); return true; }
     catch (e){ return false; }
@@ -720,10 +769,13 @@
     }
   })();
 
+  var seededNow = applySeed(state);
+
   var ui = {
     month: todayKey().slice(0,7),
     weekStart: mondayOf(todayKey()),
     ttMode: 'base',
+    mtMode: 'conf',
     sheetDate: null,
     addOpen: false,
     split: {},
@@ -769,8 +821,17 @@
     var wd = wdOf(k), out = [];
     state.jobs.forEach(function(j){
       if (!j.enabled) return;
+      if (j.startDate && k < j.startDate) return;      // 시작 전 날짜는 만들지 않음
       var t = j.template[wd];
-      if (t && t.on && t.start && t.end) out.push({ job:j.id, start:t.start, end:t.end, note:'' });
+      if (!(t && t.on && t.start && t.end)) return;
+      var brk = j.brk;
+      if (brk && brk.on && brk.start && brk.end &&
+          tmin(brk.start) > tmin(t.start) && tmin(brk.end) < tmin(t.end)){
+        out.push({ job:j.id, start:t.start, end:brk.start, note:'' });
+        out.push({ job:j.id, start:brk.end, end:t.end, note:'' });
+      } else {
+        out.push({ job:j.id, start:t.start, end:t.end, note:'' });
+      }
     });
     return out;
   }
@@ -882,6 +943,15 @@
     var d = weekDatesFrom(startKey);
     return shortDate(d[0]) + '–' + shortDate(d[6]);
   }
+  /* 정산에 넣을 날짜인가?
+     - 확정 모드: 이번 달은 오늘 이전 날짜 + 직접 기록한 날짜만 (오늘·남은 날은 예정)
+       지난 달은 전부 확정, 다음 달은 예정 그대로 계산합니다.
+     - '월 전체' 모드: 그 달 전체 일정대로 계산 */
+  function inScope(k){
+    if (ui.mtMode === 'all') return true;
+    if (String(k).slice(0,7) !== todayKey().slice(0,7)) return true;
+    return k < todayKey() || !!state.days[k];
+  }
   function jobMinutes(id, k){
     return unionMin(dayEntries(k).filter(function(e){ return e.job === id; }));
   }
@@ -972,7 +1042,12 @@
   function weekHoliday(job, ws){
     var dates = weekDatesFrom(mondayOf(ws));
     var sched = 0, worked = 0, min = 0, missed = [];
+    if (job.startDate && dates[6] < job.startDate){
+      return { ws:mondayOf(ws), dates:dates, sched:0, worked:0, min:0, missed:[],
+               full:false, enough:false, on:false, amount:0, status:'before' };
+    }
     dates.forEach(function(k){
+      if (!inScope(k)) return;
       var t = job.template[wdOf(k)];
       var jm = jobMinutes(job.id, k);
       min += jm;
@@ -1006,13 +1081,18 @@
     if (!job) return null;
     var min = 0, days = 0;
     monthDates(ym).forEach(function(k){
+      if (!inScope(k)) return;
       var m = jobMinutes(id, k);
       min += m;
       if (m > 0) days++;
     });
     var weeks = [], holiday = 0;
     if (id === 'buy'){
-      weeks = weeksOfMonth(ym).map(function(ws){
+      weeks = weeksOfMonth(ym).filter(function(ws){
+        if (job.startDate && ws < mondayOf(job.startDate)) return false;   // 시작 전 주는 계산하지 않음
+        if (ui.mtMode !== 'all' && ws > todayKey()) return false;          // 아직 오지 않은 주
+        return true;
+      }).map(function(ws){
         var h = weekHoliday(job, ws);
         holiday += h.amount;
         return h;
@@ -1023,7 +1103,7 @@
     var inc = id === 'pilates' ? monthPilInc(ym) : 0;
     var gross = base + holiday + inc;
     var dedOn = deductionOn(id);
-    var ded = dedOn ? Math.round(gross * DEDUCT) : 0;
+    var ded = dedOn ? Math.floor(gross * DEDUCT) : 0;
     return { id:id, job:job, ym:ym, min:min, days:days, rate:rate, base:base, inc:inc,
              weeks:weeks, holiday:holiday, gross:gross, dedOn:dedOn, ded:ded, net:gross-ded };
   }
@@ -1166,7 +1246,8 @@
     var weekSub = (wa.n || wa.amt)
       ? wa.n + '개 · ' + weekRange(wa.ws) + ' · 사업자 정산'
       : weekRange(wa.ws) + ' · 날짜별 정산액을 입력해 주세요';
-    var monthSub = '세전 ' + won(mt.gross) + ' · 3.3% 공제 ' + won(mt.ded) +
+    var monthSub = (ui.mtMode === 'all' ? '월 전체 예정 · ' : '확정 ' + shortDate(addDays(todayKey(), -1)) + '까지 · ') +
+      '세전 ' + won(mt.gross) + ' · 3.3% 공제 ' + won(mt.ded) +
       (mt.inc ? ' · 회원등록 수당 ' + won(mt.inc) + ' 포함' : '');
 
     host.innerHTML =
@@ -1176,7 +1257,7 @@
         '<span class="s">' + weekSub + '</span>' +
       '</button>' +
       '<button class="scard mon" data-action="jump" data-target="monthly">' +
-        '<span class="k">이번 달 월정산 예상 실수령액</span>' +
+        '<span class="k">' + (ui.mtMode === 'all' ? '이번 달 월정산 예상 실수령액' : '이번 달 확정 실수령액') + '</span>' +
         '<span class="v">' + numWon(mt.net) + '<small>원</small></span>' +
         '<span class="s">' + monthTitle(yk.slice(0,7)) + ' · ' + monthSub + '</span>' +
       '</button>';
@@ -1302,6 +1383,7 @@
     var ma = monthAuto(ui.month);
     var workDays = 0, totalMin = 0;
     monthDates(ui.month).forEach(function(k){
+      if (!inScope(k)) return;
       var mm = dayMinutes(k);
       totalMin += mm;
       if (mm > 0) workDays++;
@@ -1394,6 +1476,7 @@
       var holTxt = hol.status === 'ok'
         ? won(hol.amount) + ' 발생 · 주 ' + hoursNum(hol.min) + '시간 개근'
         : hol.status === 'off' ? '주휴수당 꺼짐'
+        : hol.status === 'before' ? '구매대행 시작 전'
         : hol.status === 'miss' ? '미발생 · 휴무·결근 ' + hol.missed.length + '일'
         : '미발생 · 주 15시간 미만';
       holLine = '<div class="wk-sales"><span>구매대행 주휴수당 · 이 주</span><b>' + holTxt + '</b></div>';
@@ -1462,6 +1545,7 @@
   function statusTag(st){
     if (st === 'ok') return '<span class="tag pos">발생</span>';
     if (st === 'off') return '<span class="tag">꺼짐</span>';
+    if (st === 'before') return '<span class="tag">시작 전</span>';
     if (st === 'miss') return '<span class="tag warn">휴무·결근</span>';
     return '<span class="tag warn">15시간 미만</span>';
   }
@@ -1558,8 +1642,14 @@
     var mt = monthlyTotal(ym);
     var isThis = ym === todayKey().slice(0,7);
     var ma = monthAuto(ym);
+    var allMode = ui.mtMode === 'all';
+    var confLabel = shortDate(addDays(todayKey(), -1)) + '까지';
 
     var cards = mt.items.map(monthJobCard).join('');
+
+    var mnote = allMode
+      ? '<div class="wnote" style="margin-top:9px;color:#b6c4dc"><span class="wnote-i" style="background:rgba(255,255,255,.14);color:#e2e8f0">i</span><span>기록하지 않은 날짜까지 기본 시간표대로 근무한 것으로 보고 계산한 예정 금액입니다.</span></div>'
+      : '<div class="wnote" style="margin-top:9px;color:#b6c4dc"><span class="wnote-i" style="background:rgba(255,255,255,.14);color:#e2e8f0">i</span><span>' + (isThis ? '기록이 끝난 ' + confLabel + '까지만 더한 확정 금액입니다. 오늘(' + shortDate(todayKey()) + ')과 남은 날은 예정으로 빼 두었습니다. <b style="color:#fff">월 전체 예정</b>을 누르면 다 더한 금액을 볼 수 있어요.' : '기록이 끝난 날까지만 더한 확정 금액입니다.') + '</span></div>';
 
     host.innerHTML =
       '<div class="sec-head">' +
@@ -1575,8 +1665,12 @@
           '<button class="ico" data-action="month-next" aria-label="다음 달">›</button>' +
         '</div>' +
       '</div>' +
+      '<div class="seg" style="margin-bottom:10px">' +
+        '<button data-action="mt-mode" data-mode="conf" class="' + (!allMode ? 'on' : '') + '">확정 기록</button>' +
+        '<button data-action="mt-mode" data-mode="all" class="' + (allMode ? 'on' : '') + '">월 전체 예정</button>' +
+      '</div>' +
       '<div class="mtotal">' +
-        '<div class="k">예상 실수령액 (3.3% 공제 후)</div>' +
+        '<div class="k">' + (allMode ? '월 전체 예정 실수령액' : '확정 실수령액') + ' (3.3% 공제 후)</div>' +
         '<div class="v" id="mTotal">' + numWon(mt.net) + '<small>원</small></div>' +
         '<div class="brk">' +
           '<span>세전 <b id="mGross">' + won(mt.gross) + '</b></span>' +
@@ -1585,10 +1679,11 @@
           '<span>회원등록 수당 <b id="mInc">' + won(mt.inc) + '</b></span>' +
           '<span>주휴수당 <b id="mHol">' + won(mt.holiday) + '</b></span>' +
         '</div>' +
+        mnote +
       '</div>' +
       cards +
       '<p class="hint" style="margin-top:10px">' +
-        '세전 급여 = 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스). 3.3% 공제는 소득세 3% + 지방소득세 0.3%로 계산하고, 업무별로 끄고 켤 수 있습니다. 기본 시급은 2026년 최저임금 ' + numWon(MIN_WAGE) + '원이니 실제 시급으로 바꿔 주세요.' +
+        '세전 급여 = 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스). 3.3% 공제는 소득세 3% + 지방소득세 0.3%로 계산(원 미만 절사)하고, 업무별로 끄고 켤 수 있습니다. 기본 시급은 구매대행·필라테스 ' + numWon(MIN_WAGE) + '원, 스크린골프장 ' + numWon(GOLF_WAGE) + '원이니 실제 시급으로 바꿔 주세요.' +
       '</p>' +
       '<div class="wk-sales" style="background:#eef2ff;border-color:#dbe4ff;color:#1e40af">' +
         '<span>이 달 자동차용품 주정산(사업자 정산) · ' + ma.n + '개 · ' + won(ma.amt) + '</span>' +
@@ -1688,6 +1783,11 @@
         '</summary>' +
         '<div class="jobcfg-body">' +
           '<label class="chk bare" style="margin-bottom:7px"><input type="checkbox" data-edit="job-enabled" data-job="' + j.id + '"' + (j.enabled ? ' checked' : '') + '><span>이 업무 사용</span></label>' +
+          (j.brk || j.startDate
+            ? '<p class="hint" style="margin-bottom:7px">' +
+                (j.brk ? '점심 ' + j.brk.start + '–' + j.brk.end + ' 1시간 제외 · 하루 ' + hoursNum(unionMin([{ start:j.template[1].start, end:j.template[1].end }]) - ((tmin(j.brk.end) - tmin(j.brk.start)) || 0)) + '시간' : '') +
+                (j.startDate ? (j.brk ? ' · ' : '') + j.startDate + '부터 적용' : '') +
+              '</p>' : '') +
           rows +
         '</div>' +
       '</details>';
@@ -1731,7 +1831,9 @@
           '<li><b>주휴수당</b>: min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 그 주 소정근로일(월~금)에 휴무·결근이 없고 주 15시간 이상일 때 발생합니다.</li>' +
           '<li>구매대행과 자동차용품은 같은 시간(09:00–17:00)에 함께 하는 업무라 총 근무시간에는 한 번만 들어갑니다. 급여는 각각 주정산·월정산으로 따로 계산됩니다.</li>' +
           '<li>기록하지 않은 날은 기본 시간표대로 근무한 것으로 계산됩니다. 쉬는 날은 그 날짜를 눌러 ‘휴무로 표시’를 해 주세요.</li>' +
-          '<li>기본 시급은 2026년 최저임금 ' + numWon(MIN_WAGE) + '원으로 시작합니다. 월정산 카드에서 실제 시급으로 바꿔 주세요.</li>' +
+          '<li><b>구매대행</b>: 2026-11-23부터 · 월~금 09:00–17:00 중 점심 12:00–13:00을 뺀 <b>하루 7시간</b>, 주휴수당 별도, 3.3% 공제. 11/22 이전 날짜는 시작 전이라 계산하지 않습니다.</li>' +
+          '<li>3.3% 공제는 세전 급여 × 3.3%를 <b>원 미만 절사</b>해 뺀 금액이 실수령액입니다.</li>' +
+          '<li>기본 시급은 구매대행·필라테스 ' + numWon(MIN_WAGE) + '원, 스크린골프장 ' + numWon(GOLF_WAGE) + '원으로 시작합니다. 월정산 카드에서 실제 시급으로 바꿔 주세요.</li>' +
         '</ul>' +
       '</div>' +
       '<div class="sub-block">' +
@@ -2263,6 +2365,11 @@
       renderWeek();
       return;
     }
+    if (a === 'mt-mode'){
+      ui.mtMode = el.getAttribute('data-mode') === 'all' ? 'all' : 'conf';
+      renderAll();
+      return;
+    }
     if (a === 'export-csv'){ exportCSV(); return; }
     if (a === 'export-json'){ exportJSON(); return; }
     if (a === 'import-json'){
@@ -2274,6 +2381,7 @@
       var ok = window.confirm('모든 근무 기록과 설정이 삭제됩니다.\n되돌릴 수 없으니 먼저 JSON 백업을 받아 두세요.\n\n정말 초기화할까요?');
       if (!ok) return;
       state = initialState();
+      state.seedVersion = SEED_VERSION;
       ui.month = todayKey().slice(0,7);
       ui.weekStart = mondayOf(todayKey());
       save(); renderAll();
@@ -2476,6 +2584,7 @@
           }
           var next = normalizeState(incoming);
           if (!next.jobs.length) throw new Error('empty');
+          if (!next.seedVersion) next.seedVersion = SEED_VERSION;
           var ok = window.confirm('지금 기록을 복원한 파일 내용으로 바꿉니다.\n현재 기록은 덮어씌워집니다. 계속할까요?');
           if (!ok) return;
           state = next;
@@ -2501,6 +2610,10 @@
     save();
     toast('이전 기록을 새 정산 구조로 옮겼습니다');
   }
+  if (seededNow){
+    save();
+    toast('11월 실제 근무 기록(11/28까지)을 채웠습니다');
+  }
 
   /* 디버그/점검용 (화면에는 영향 없음) */
   window.__wd = {
@@ -2522,6 +2635,8 @@
     jsonData: jsonData,
     setMonth: function(m){ ui.month = m; renderAll(); },
     setWeek: function(k){ ui.weekStart = mondayOf(k); renderWeekly(); },
+    setMode: function(ym, mode){ if (ym) ui.month = ym; ui.mtMode = mode === 'all' ? 'all' : 'conf'; renderAll(); },
+    inScope: inScope,
     render: renderAll
   };
 })();
