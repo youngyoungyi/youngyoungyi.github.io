@@ -1710,7 +1710,7 @@
     var wa = weekAuto(ws);
     var isThis = ws === mondayOf(todayKey());
     var buy = jobById('buy');
-    var hol = (buy && buy.enabled) ? weekHoliday(buy, ws) : null;
+    var hol = (buy && buy.enabled) ? weekHoliday(buy, ws, ws.slice(0,7)) : null;
     var avgUnit = wa.n ? Math.round(wa.amt / wa.n) : 0;
     var perDay = wa.saleDays ? Math.round(wa.n / wa.saleDays * 10) / 10 : 0;
     var friP = parseKey(wa.fri);
