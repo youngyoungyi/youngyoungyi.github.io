@@ -1259,6 +1259,18 @@
     var note = (b.brkMin && b.jobs.length === 1) ? blockBrkNote(b) : '';
     return (note ? note + ' · ' : '') + fmtH(b.effMin);
   }
+  function blockJobMin(b, id){
+    return unionEffMin((b.list || []).filter(function(e){ return e.job === id; }));
+  }
+  /* 여러 업무가 겹친 칸에서 휴게를 뺀 업무별 시간 — 예: "자동차용품 CS 병행 · 구매대행 7시간(점심 1시간 제외)" */
+  function blockSubTxt(b, short){
+    var sub = b.jobs.length > 1 ? blockInfo(b.jobs).sub : '';
+    if (!b.brkMin) return sub;
+    var paid = '구매대행 ' + fmtH(blockJobMin(b, 'buy'));
+    var note = short ? '(점심 제외)' : '(' + blockBrkNote(b) + ')';
+    if (b.jobs.length === 1) return b.jobs[0] === 'buy' ? (blockBrkNote(b) + ' · ' + paid) : sub;
+    return (sub ? sub + ' · ' : '') + paid + note;
+  }
 
   /* =========================================================
      렌더 · 상단 / 오늘
@@ -1288,8 +1300,7 @@
       var c = blockColor(b.jobs), c2 = blockColor2(b.jobs);
       var grad = b.jobs.length > 1 ? 'linear-gradient(90deg,' + c + ',' + c2 + ')' : c;
       var tag = b.jobs.length > 1 ? '<span class="hero-tag">동시 진행</span>' : '';
-      var subTxt = info.sub;
-      if (b.jobs.length > 1 && b.brkMin) subTxt = (subTxt ? subTxt + ' · ' : '') + '구매대행 ' + blockBrkNote(b);
+      var subTxt = blockSubTxt(b, false);
       return '<div class="hero-row">' +
         '<span class="hero-dot" style="background:' + grad + '"></span>' +
         '<div style="min-width:0">' +
@@ -1409,8 +1420,7 @@
           : rgba(c, .15);
         var info = blockInfo(b.jobs);
         var timeTxt = hgt >= 34 ? '<small>' + b.start + '–' + b.end + (hgt >= 46 ? '<br>' + fmtH(b.effMin) : '') + '</small>' : '';
-        var subTxtStr = info.sub;
-        if (b.brkMin) subTxtStr = (subTxtStr ? subTxtStr + ' · ' : '') + blockBrkNote(b);
+        var subTxtStr = blockSubTxt(b, true);
         var subTxt = (subTxtStr && hgt >= 64) ? '<em>' + esc(subTxtStr) + '</em>' : '';
         return '<div class="tt-block" style="top:' + top + 'px;height:' + hgt + 'px;left:calc(' + left + '% + 1px);width:calc(' + width + '% - 2px);--c:' + c + ';--cb:' + bg + '">' +
           esc(info.main) + subTxt + timeTxt + '</div>';
@@ -2006,7 +2016,7 @@
 
     var blocksHtml = blocks.map(function(b, bi){      var info = blockInfo(b.jobs);
       var c = blockColor(b.jobs), c2 = blockColor2(b.jobs);
-      var tag = b.jobs.length > 1 ? '<span class="tag">' + esc(info.sub) + '</span>' : '';
+      var tag = b.jobs.length > 1 ? '<span class="tag">' + esc(blockSubTxt(b, false)) + '</span>' : '';
       /* 휴게(점심) — 구매대행 칸에는 하루 몇 분을 빼는지 고를 수 있게 둔다 */
       var brkRow = '';
       b.indices.forEach(function(i){
