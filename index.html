@@ -772,7 +772,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 4;
+  var SEED_VERSION = 5;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -795,6 +795,15 @@
      그 업무만 기본 시간표에서 빼는 표시로 둔다. */
   var SEED_OFF = {
     '2026-11-30': [ { job:'pilates', note:'휴가' } ]
+  };
+  /* 지난주(11/23~11/27) 자동차용품 판매 개수와 11/27(금) 주정산 금액.
+     판매 개수는 월~금 날마다, 정산액은 그 주 금요일 한 칸에만 넣는다. */
+  var SEED_SALES = {
+    '2026-11-23': { n:30 },
+    '2026-11-24': { n:26 },
+    '2026-11-25': { n:24 },
+    '2026-11-26': { n:20 },
+    '2026-11-27': { n:20, amt:600000 }
   };
   /* seedVersion 1에서 저장된 구매대행 두 칸(09:00–12:00 + 13:00–17:00)을
      한 칸(09:00–17:00, 점심 1시간 제외)으로 합친다.
@@ -861,6 +870,27 @@
     });
     return changed;
   }
+  /* seedVersion 4 → 5: 지난주(11/23~11/27) 자동차용품 판매 개수와 11/27 주정산 금액을
+     시드로 채운다. 사용자가 이미 입력한 값(개수·금액)은 절대 덮어쓰지 않고,
+     비어 있는 칸만 채운다. 근무 기록(entries)과 수당은 건드리지 않는다. */
+  function seedSales(st){
+    var changed = 0;
+    Object.keys(SEED_SALES).forEach(function(k){
+      var want = SEED_SALES[k];
+      var d = st.days[k];
+      if (!d){ d = st.days[k] = {}; }
+      var cur = d.sale || null;
+      var n = cur ? Math.max(0, Math.round(Number(cur.n) || 0)) : 0;
+      var amt = cur ? Math.max(0, Math.round(Number(cur.amt) || 0)) : 0;
+      var nextN = n > 0 ? n : Math.max(0, Math.round(Number(want.n) || 0));
+      var nextAmt = amt > 0 ? amt : Math.max(0, Math.round(Number(want.amt) || 0));
+      if (!nextN && !nextAmt) return;
+      if (n === nextN && amt === nextAmt) return;
+      d.sale = { n: nextN, amt: nextAmt };
+      changed++;
+    });
+    return changed;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
@@ -886,6 +916,7 @@
         d.off = JSON.parse(JSON.stringify(SEED_OFF[k]));
       });
     }
+    if (prev < 5) seedSales(st);
     // 예전 기본 시급(10,320원) 그대로인 업무만 새 기본값으로 교체 (직접 고친 시급은 보존)
     if (prev < 1 && Array.isArray(st.jobs)){
       st.jobs.forEach(function(j){
@@ -894,9 +925,10 @@
     }
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
+    if (prev < 2) return 'migrate';
     if (prev === 2) return 'week';
-    if (prev >= 3) return 'leave';
-    return 'migrate';
+    if (prev === 3) return 'leave';
+    return 'sales';
   }
 
   var storageOK = (function(){
@@ -2980,6 +3012,8 @@
       ? '자동차용품 주정산을 금요일 한 번 입력으로 바꿨습니다 (개수는 월~금 날마다)'
       : seededNow === 'leave'
       ? '11/30(월) 필라테스 휴무(휴가)를 달력에 반영했습니다'
+      : seededNow === 'sales'
+      ? '지난주(11/23~11/27) 자동차용품 판매 120개와 11/27 주정산 600,000원을 채웠습니다'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 = 하루 7시간)'
       : '11월 실제 근무 기록(11/28까지)을 채웠습니다');
