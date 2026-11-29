@@ -804,6 +804,7 @@
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
     if (prev >= SEED_VERSION) return false;
+    var migrating = prev >= 1;
     st.days = (st.days && typeof st.days === 'object') ? st.days : {};
     if (prev < 2) mergeBuySplit(st);
     Object.keys(SEED_DAYS).forEach(function(k){
@@ -820,7 +821,7 @@
       });
     }
     st.seedVersion = SEED_VERSION;
-    return true;
+    return migrating ? 'migrate' : 'seed';
   }
 
   var storageOK = (function(){
@@ -2761,7 +2762,9 @@
   }
   if (seededNow){
     save();
-    toast('11월 실제 근무 기록(11/28까지)을 채웠습니다');
+    toast(seededNow === 'migrate'
+      ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 = 하루 7시간)'
+      : '11월 실제 근무 기록(11/28까지)을 채웠습니다');
   }
 
   /* 디버그/점검용 (화면에는 영향 없음) */
@@ -2785,6 +2788,7 @@
     dayMinutes: dayMinutes,
     groupBlocks: groupBlocks,
     mergeBuySplit: mergeBuySplit,
+    applySeed: applySeed,
     effMin: effMin,
     buildCSV: buildCSV,
     jsonData: jsonData,
