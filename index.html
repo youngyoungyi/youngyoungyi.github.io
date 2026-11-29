@@ -332,9 +332,9 @@
   .blk-brk{display:flex;align-items:center;gap:6px;margin-top:7px;background:#f5f3ff;border:1px solid #ede9fe;border-radius:11px;padding:6px 8px;font-size:11.5px;font-weight:800;color:#6d28d9;letter-spacing:-.03em}
   .blk-brk span{flex:0 0 auto}
   .blk-brk select{height:34px;border-radius:8px;border:1px solid #ddd6fe;background:#fff;font-size:13px;font-weight:700;padding:0 4px;color:#4c1d95}
-  .blk-brk input[type=time]{height:34px;border-radius:8px;border:1px solid #ddd6fe;background:#fff;font-size:13px;padding:0 4px;min-width:0;flex:0 1 92px;color:#4c1d95}
+  .blk-brk input[type=time]{height:34px;border-radius:8px;border:1px solid #ddd6fe;background:#fff;font-size:12.5px;padding:0 2px;min-width:0;flex:0 1 112px;color:#4c1d95}
   .blk-brk input[type=time]:disabled{opacity:.45}
-  .blk-brk b{margin-left:auto;color:#4c1d95;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .blk-brk b{margin-left:auto;color:#4c1d95;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:11px}
   .blk-quick{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:7px}
   .blk-quick button{height:38px;border-radius:10px;background:#f1f5f9;font-size:12.5px;font-weight:800;color:#334155;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
   .blk-quick button:active{background:#e2e8f0;transform:scale(.97)}
@@ -2028,7 +2028,7 @@
         }).join('');
         if ([0,30,60,90].indexOf(cur) === -1) opts += '<option value="' + cur + '" selected>' + fmtH(cur) + '</option>';
         brkRow += '<div class="blk-brk">' +
-          '<span>' + esc(jobById(e.job) ? jobById(e.job).short : e.job) + ' 점심·휴게</span>' +
+          '<span>점심·휴게</span>' +
           '<select data-edit="entry-break" data-i="' + i + '" aria-label="휴게시간">' + opts + '</select>' +
           '<input type="time" value="' + (e.breakStart || '12:00') + '" data-edit="entry-break-start" data-i="' + i + '" aria-label="휴게 시작 시간"' + (cur ? '' : ' disabled') + '>' +
           '<b>' + (cur ? '실근무 ' + fmtH(Math.max(0, durMin(e) - cur)) : fmtH(durMin(e))) + '</b>' +
