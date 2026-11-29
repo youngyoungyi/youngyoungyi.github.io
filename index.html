@@ -1343,7 +1343,7 @@
       '<div class="legend">' + legend + '</div>' +
       '<p class="hint" style="margin-top:9px">' +
         (mode === 'base' ? '기본 시간표입니다.' : '이번 주 실제 기록입니다.') +
-        ' 09:00–17:00 구매대행은 자동차용품 CS와 같은 시간이라 <b style="color:#5b21b6">구매대행(자동차용품 CS 병행)</b> 한 칸으로 합쳐 보여 주고, 근무시간도 한 번만 더합니다.' +
+        ' 09:00–17:00 구매대행은 자동차용품 CS와 같은 시간대라 두 업무가 겹쳐 보입니다. 구매대행은 점심 12:00–13:00을 뺀 3시간+4시간(하루 7시간)으로 나눠 표시하고, 하루 근무시간 합계는 겹치는 시간을 한 번만 더합니다.' +
       '</p>';
   }
 
@@ -1643,7 +1643,7 @@
     var isThis = ym === todayKey().slice(0,7);
     var ma = monthAuto(ym);
     var allMode = ui.mtMode === 'all';
-    var confLabel = shortDate(addDays(todayKey(), -1)) + '까지';
+    var confLabel = shortDate(addDays(todayKey(), -1));
 
     var cards = mt.items.map(monthJobCard).join('');
 
