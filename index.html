@@ -1245,8 +1245,9 @@
     return !!(state.settings.ded && state.settings.ded[id]);
   }
   /* 주휴수당: 소정근로일 개근 + 주 15시간 이상 → min(주간시간,40)/40 × 8시간 × 시급 */
-  function weekHoliday(job, ws){
+  function weekHoliday(job, ws, ym){
     var dates = weekDatesFrom(mondayOf(ws));
+    var inProg = dates[6] >= todayKey();
     var sched = 0, worked = 0, min = 0, missed = [];
     if (job.startDate && dates[6] < job.startDate){
       return { ws:mondayOf(ws), dates:dates, sched:0, worked:0, min:0, missed:[],
@@ -1254,6 +1255,9 @@
     }
     dates.forEach(function(k){
       if (!inScope(k)) return;
+      /* 아직 끝나지 않은 주가 다음 달로 넘어가면, 이 달 확정 계산에는 이 달 날짜만 센다
+         (11/30 주의 12/1~12/4를 11월 확정 주휴수당에 넣지 않도록) */
+      if (ym && inProg && String(k).slice(0,7) !== ym) return;
       var t = job.template[wdOf(k)];
       var jm = jobMinutes(job.id, k);
       min += jm;
@@ -1271,6 +1275,7 @@
       : 0;
     var status = 'ok';
     if (!on) status = 'off';
+    else if (inProg && !amount) status = 'doing';      // 아직 끝나지 않은 주
     else if (!full) status = 'miss';
     else if (!enough) status = 'short';
     return { ws:mondayOf(ws), dates:dates, sched:sched, worked:worked, min:min, missed:missed,
@@ -1299,7 +1304,7 @@
         if (ui.mtMode !== 'all' && ws > todayKey()) return false;          // 아직 오지 않은 주
         return true;
       }).map(function(ws){
-        var h = weekHoliday(job, ws);
+        var h = weekHoliday(job, ws, ym);
         holiday += h.amount;
         return h;
       });
@@ -1726,6 +1731,7 @@
         ? won(hol.amount) + ' 발생 · 주 ' + hoursNum(hol.min) + '시간 개근'
         : hol.status === 'off' ? '주휴수당 꺼짐'
         : hol.status === 'before' ? '구매대행 시작 전'
+        : hol.status === 'doing' ? '이번 주 진행 중 · 지금까지 ' + hoursNum(hol.min) + '시간'
         : hol.status === 'miss' ? '미발생 · 휴무·결근 ' + hol.missed.length + '일'
         : '미발생 · 주 15시간 미만';
       holLine = '<div class="wk-sales"><span>구매대행 주휴수당 · 이 주</span><b>' + holTxt + '</b></div>';
@@ -1807,6 +1813,7 @@
      ========================================================= */
   function statusTag(st){
     if (st === 'ok') return '<span class="tag pos">발생</span>';
+    if (st === 'doing') return '<span class="tag">진행 중</span>';
     if (st === 'off') return '<span class="tag">꺼짐</span>';
     if (st === 'before') return '<span class="tag">시작 전</span>';
     if (st === 'miss') return '<span class="tag warn">휴무·결근</span>';
@@ -1870,7 +1877,7 @@
         var p0 = parseKey(w.ws), p6 = parseKey(w.dates[6]);
         return '<div class="hrow">' +
           '<div class="hwk">' + p0.m + '/' + p0.d + '–' + p6.m + '/' + p6.d + ' ' + statusTag(w.status) +
-            '<small>주 ' + hoursNum(w.min) + '시간 · 근무 ' + w.worked + '/' + w.sched + '일</small></div>' +
+            '<small>' + (w.status === 'doing' ? '이번 주 진행 중 · 지금까지 ' + hoursNum(w.min) + '시간' : '주 ' + hoursNum(w.min) + '시간 · 근무 ' + w.worked + '/' + w.sched + '일') + '</small></div>' +
           '<div class="amt' + (w.amount ? '' : ' dim') + '" id="hw-' + w.ws + '">' + (w.amount ? won(w.amount) : '—') + '</div>' +
         '</div>';
       }).join('') + '</div>' +
