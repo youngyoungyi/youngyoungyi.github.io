@@ -1419,7 +1419,7 @@
           ? 'linear-gradient(160deg,' + rgba(c, .18) + ',' + rgba(c2, .18) + ')'
           : rgba(c, .15);
         var info = blockInfo(b.jobs);
-        var timeTxt = hgt >= 34 ? '<small>' + b.start + '–' + b.end + (hgt >= 46 ? '<br>' + fmtH(b.effMin) : '') + '</small>' : '';
+        var timeTxt = hgt >= 34 ? '<small>' + b.start + '–' + b.end + ((hgt >= 46 && !(b.brkMin && b.jobs.length > 1)) ? '<br>' + fmtH(b.effMin) : '') + '</small>' : '';
         var subTxtStr = blockSubTxt(b, true);
         var subTxt = (subTxtStr && hgt >= 64) ? '<em>' + esc(subTxtStr) + '</em>' : '';
         return '<div class="tt-block" style="top:' + top + 'px;height:' + hgt + 'px;left:calc(' + left + '% + 1px);width:calc(' + width + '% - 2px);--c:' + c + ';--cb:' + bg + '">' +
