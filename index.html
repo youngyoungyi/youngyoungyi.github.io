@@ -894,13 +894,10 @@
   }
   /* seedVersion 5 → 6: 구매대행을 점심시간 포함 하루 8시간으로 바꾼다.
      시드로 깔린 11/23~11/27의 09:00–17:00 한 칸에서 12:00–13:00 1시간을 빼던 것을
-     빼지 않게 고치고, 시드 메모도 같이 바꾼다.
+     빼지 않게 고치고, ‘점심 … 제외’라고 적힌 시드 메모도 ‘점심시간 포함 8시간’으로 바꾼다.
      사용자가 직접 다른 휴게(30분·1시간 30분 등)나 다른 휴게 시작 시각을 넣은 날은 보존한다. */
   var SEED_BUY_DATES = ['2026-11-23','2026-11-24','2026-11-25','2026-11-26','2026-11-27'];
-  var SEED_BUY_NOTE = {
-    '구매대행 시작 · 점심 1시간 제외': '구매대행 시작 · 점심시간 포함 8시간',
-    '점심 1시간 제외': '점심시간 포함 8시간'
-  };
+  var SEED_BUY_NOTE_RE = /점심\s*(?:12:00\s*[–\-~]\s*13:00\s*)?(?:1시간\s*)?제외/;
   function migrateBuyBreak(st){
     var changed = 0;
     SEED_BUY_DATES.forEach(function(k){
@@ -912,7 +909,7 @@
         if (brkMinOf(e) !== 60) return;                                  // 다른 휴게는 보존
         if (e.breakStart && e.breakStart !== '12:00') return;            // 사용자가 옮긴 휴게는 보존
         delete e.breakMin; delete e.breakStart;
-        if (SEED_BUY_NOTE[e.note]) e.note = SEED_BUY_NOTE[e.note];
+        if (e.note && SEED_BUY_NOTE_RE.test(e.note)) e.note = e.note.replace(SEED_BUY_NOTE_RE, '점심시간 포함 8시간');
         changed++;
       });
     });
