@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 7;
+  var SEED_VERSION = 8;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -812,6 +812,12 @@
     '2026-11-25': { n:24 },
     '2026-11-26': { n:20 },
     '2026-11-27': { n:20, amt:600000 }
+  };
+  /* 11/30(월) 34개 · 12/1(화) 25개 — 이번 주(11/30~12/4) 누적 59개.
+     정산액은 그 주 금요일(12/4)에 한 번 적는 구조라 여기서는 개수만 채운다. */
+  var SEED_SALES_NEW = {
+    '2026-11-30': { n:34 },
+    '2026-12-01': { n:25 }
   };
   /* seedVersion 1에서 저장된 구매대행 두 칸(09:00–12:00 + 13:00–17:00)을
      한 칸(09:00–17:00)으로 합친다. (예전 구조의 점심 1시간 제외는 아래 migrateBuyBreak이 정리한다)
@@ -881,10 +887,12 @@
   /* seedVersion 4 → 5: 지난주(11/23~11/27) 자동차용품 판매 개수와 11/27 주정산 금액을
      시드로 채운다. 사용자가 이미 입력한 값(개수·금액)은 절대 덮어쓰지 않고,
      비어 있는 칸만 채운다. 근무 기록(entries)과 수당은 건드리지 않는다. */
-  function seedSales(st){
+  function seedSales(st, src){
+    src = src || SEED_SALES;
     var changed = 0;
-    Object.keys(SEED_SALES).forEach(function(k){
-      var want = SEED_SALES[k];
+    Object.keys(src).forEach(function(k){
+      var want = src[k] || {};
+      var had = !!st.days[k];
       var d = st.days[k];
       if (!d){ d = st.days[k] = {}; }
       var cur = d.sale || null;
@@ -892,7 +900,11 @@
       var amt = cur ? Math.max(0, Math.round(Number(cur.amt) || 0)) : 0;
       var nextN = n > 0 ? n : Math.max(0, Math.round(Number(want.n) || 0));
       var nextAmt = amt > 0 ? amt : Math.max(0, Math.round(Number(want.amt) || 0));
-      if (!nextN && !nextAmt) return;
+      if (!nextN && !nextAmt){
+        // 채울 값이 없으면 방금 만든 빈 날짜가 남지 않게 지운다.
+        if (!had && !d.sale && !d.pilInc && !Array.isArray(d.entries) && !Array.isArray(d.off)) delete st.days[k];
+        return;
+      }
       if (n === nextN && amt === nextAmt) return;
       d.sale = { n: nextN, amt: nextAmt };
       changed++;
@@ -981,6 +993,7 @@
     if (prev < 5) seedSales(st);
     if (prev < 6) migrateBuyBreak(st);
     if (prev < 7) migrateBuyBreakBack(st);
+    if (prev < 8) seedSales(st, SEED_SALES_NEW);
     // 예전 기본 시급(10,320원) 그대로인 업무만 새 기본값으로 교체 (직접 고친 시급은 보존)
     if (prev < 1 && Array.isArray(st.jobs)){
       st.jobs.forEach(function(j){
@@ -995,6 +1008,7 @@
     if (prev === 4) return 'sales';
     if (prev === 5) return 'buy8';
     if (prev === 6) return 'buy7';
+    if (prev === 7) return 'sales2';
     return 'sales';
   }
 
@@ -3096,6 +3110,8 @@
       ? '구매대행을 점심시간 포함 하루 8시간(09:00–17:00)으로 바꿨습니다 · 지난주 5일도 8시간으로 다시 계산했습니다'
       : seededNow === 'buy7'
       ? '구매대행을 점심 1시간 제외 하루 7시간으로 되돌렸습니다 · 11/30 실제 근무 7.5시간도 채웠습니다'
+      : seededNow === 'sales2'
+      ? '자동차용품 11/30 34개·12/1 25개를 채웠습니다 (이번 주 59개 · 정산은 12/4 금요일)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
