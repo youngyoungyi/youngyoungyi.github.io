@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 11;
+  var SEED_VERSION = 12;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -973,7 +973,7 @@
   var SEED_DEC1 = {
     auto:    seedRow('auto','09:00','17:00'),
     buy:     seedRow('buy','08:30','17:00','12/1 실제 근무 7.5시간 · 점심 1시간 제외', 60, '12:00'),
-    pilates: seedRow('pilates','19:00','22:00','12/1 실제 근무 3시간')
+    pilates: seedRow('pilates','19:00','21:00','12/1 실제 근무 2시간')
   };
   function seedDec1(st){
     var k = '2026-12-01';
@@ -1033,6 +1033,29 @@
     });
     return changed;
   }
+  /* seedVersion 11 → 12: 12/1(화) 필라테스는 실제 근무 19:00–21:00 2시간.
+     - 11단계에서 넣은 19:00–22:00 칸(아직 옮기지 않은 기본 18:00–21:00 칸 포함)만 19:00–21:00으로 고친다.
+     - 사용자가 직접 고친 시간(19:00–22:00·18:00–21:00이 아닌 칸)과 직접 넣은 휴게는 보존한다.
+     - 필라테스를 쉬는 날(휴무 표시)·하루 전체 휴무는 건드리지 않는다.
+     - 자동차용품 판매 개수·구매대행 08:30–17:00(7.5시간)·수당은 절대 건드리지 않는다. */
+  function migrateDec1Pilates2h(st){
+    var d = st.days['2026-12-01'];
+    if (!d || !Array.isArray(d.entries)) return 0;
+    var off = Array.isArray(d.off) ? d.off : [];
+    if (off.some(function(o){ return o && o.job === 'pilates'; })) return 0;   // 필라테스 휴무로 표시한 날
+    var changed = 0;
+    d.entries.forEach(function(e){
+      if (!e || e.job !== 'pilates') return;
+      var wasSeed = (e.start === '19:00' && e.end === '22:00') || (e.start === '18:00' && e.end === '21:00');
+      if (!wasSeed) return;                                                  // 직접 고친 시간은 보존
+      if (brkMinOf(e)) return;                                               // 직접 넣은 휴게는 보존
+      e.start = '19:00';
+      e.end = '21:00';
+      if (!e.note || e.note === '12/1 실제 근무 3시간') e.note = '12/1 실제 근무 2시간';
+      changed++;
+    });
+    return changed;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
@@ -1071,6 +1094,7 @@
     }
     if (prev < 10) migrateBuyBase75(st);
     if (prev < 11) migrateDec1Pilates(st);
+    if (prev < 12) migrateDec1Pilates2h(st);
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1083,6 +1107,7 @@
     if (prev === 8) return 'buy75';
     if (prev === 9) return 'buy75base';
     if (prev === 10) return 'pil3';
+    if (prev === 11) return 'pil2';
     return 'sales';
   }
 
@@ -3192,6 +3217,8 @@
       ? '구매대행 기본 시간표를 08:30–17:00(점심 1시간 제외 하루 7.5시간 · 주 37.5시간)으로 바꿨습니다'
       : seededNow === 'pil3'
       ? '12/1(화) 필라테스 시간을 19:00–22:00(3시간)으로 반영했습니다'
+      : seededNow === 'pil2'
+      ? '12/1(화) 필라테스 시간을 19:00–21:00(2시간)으로 수정했습니다'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
