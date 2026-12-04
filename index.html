@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 12;
+  var SEED_VERSION = 13;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -818,6 +818,11 @@
   var SEED_SALES_NEW = {
     '2026-11-30': { n:34 },
     '2026-12-01': { n:25 }
+  };
+  /* 12/4(금) 자동차용품 18개 판매 — 이번 주(11/30~12/4) 누적 77개.
+     비어 있는 칸만 채우므로 화영님이 폰에서 직접 넣은 값은 덮어쓰지 않는다. */
+  var SEED_SALES_DEC4 = {
+    '2026-12-04': { n:18 }
   };
   /* seedVersion 1에서 저장된 구매대행 두 칸(09:00–12:00 + 13:00–17:00)을
      한 칸(09:00–17:00)으로 합친다. (예전 구조의 점심 1시간 제외는 아래 migrateBuyBreak이 정리한다)
@@ -1095,6 +1100,7 @@
     if (prev < 10) migrateBuyBase75(st);
     if (prev < 11) migrateDec1Pilates(st);
     if (prev < 12) migrateDec1Pilates2h(st);
+    if (prev < 13) seedSales(st, SEED_SALES_DEC4);
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1108,6 +1114,7 @@
     if (prev === 9) return 'buy75base';
     if (prev === 10) return 'pil3';
     if (prev === 11) return 'pil2';
+    if (prev === 12) return 'sales3';
     return 'sales';
   }
 
@@ -3219,6 +3226,8 @@
       ? '12/1(화) 필라테스 시간을 19:00–22:00(3시간)으로 반영했습니다'
       : seededNow === 'pil2'
       ? '12/1(화) 필라테스 시간을 19:00–21:00(2시간)으로 수정했습니다'
+      : seededNow === 'sales3'
+      ? '자동차용품 12/4(금) 18개를 채웠습니다 (이번 주 77개 · 정산은 12/4 금요일)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
