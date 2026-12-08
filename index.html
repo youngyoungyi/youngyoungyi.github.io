@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 15;
+  var SEED_VERSION = 16;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -836,11 +836,12 @@
     '2026-12-07': { n:35 },
     '2026-12-08': { n:19 }
   };
-  /* 12/7(월) 구매대행 실근무 8시간 · 12/8(화) 7시간 — 그 두 날만 기본 시간표(7.5시간)와 다르다.
-     근무 시간대(08:30–17:00)는 그대로 두고 점심·휴게만 그날 실근무에 맞춘다(30분 → 8시간, 1시간 30분 → 7시간). */
+  /* 12/7(월) 구매대행 실근무 8시간 · 12/8(화) 실근무 7시간(09:00–17:00 · 점심 1시간 제외) —
+     그 두 날만 기본 시간표(08:30–17:00 · 7.5시간)와 다르다.
+     12/7은 근무 시간대(08:30–17:00) 그대로 점심 30분만 빼고, 12/8은 09:00–17:00에서 점심 1시간을 뺀다. */
   var SEED_BUY_EXC = {
     '2026-12-07': seedRow('buy','08:30','17:00','실근무 8시간 (예외)', 30, '12:00'),
-    '2026-12-08': seedRow('buy','08:30','17:00','7시간 예정', 90, '12:00')
+    '2026-12-08': seedRow('buy','09:00','17:00','실근무 7시간', 60, '12:00')
   };
   /* seedVersion 1에서 저장된 구매대행 두 칸(09:00–12:00 + 13:00–17:00)을
      한 칸(09:00–17:00)으로 합친다. (예전 구조의 점심 1시간 제외는 아래 migrateBuyBreak이 정리한다)
@@ -1125,6 +1126,37 @@
     });
     return changed;
   }
+  /* seedVersion 15 → 16: 12/8(화) 구매대행 실제 근무는 09:00–17:00 · 점심 1시간 제외 7시간(화영님 확인).
+     - 15에서 넣은 08:30–17:00(점심 1시간 30분 · '7시간 예정') 칸만 새 값으로 바꾼다.
+     - 화영님이 직접 고친 시간·메모·휴무 표시·판매 개수·수당·설정은 절대 건드리지 않는다.
+     - 12/7(월) 8시간 예외는 그대로 둔다. */
+  function seedBuyExc16(st){
+    var k = '2026-12-08';
+    var want = SEED_BUY_EXC[k];
+    var d = st.days[k];
+    var off = (d && Array.isArray(d.off)) ? d.off : [];
+    if (off.some(function(o){ return o && o.job === 'buy'; })) return 0;        // 구매대행 휴무로 표시한 날
+    if (d && Array.isArray(d.entries)){
+      if (!d.entries.length) return 0;                                           // 하루 전체 휴무
+      var hit = -1;
+      d.entries.forEach(function(e, i){
+        if (!e || e.job !== 'buy') return;
+        if (e.start === '08:30' && e.end === '17:00' && brkMinOf(e) === 90 &&
+            (!e.note || e.note === '7시간 예정')) hit = i;                       // 15에서 넣은 칸만
+      });
+      if (hit >= 0){ d.entries[hit] = JSON.parse(JSON.stringify(want)); return 1; }
+      if (d.entries.some(function(e){ return e && e.job === 'buy'; })) return 0;  // 직접 고친 시간은 보존
+      d.entries.push(JSON.parse(JSON.stringify(want)));
+      return 1;
+    }
+    var ents = defaultEntries(k).map(function(e){
+      return (e && e.job === 'buy') ? JSON.parse(JSON.stringify(want)) : e;
+    });
+    if (!ents.some(function(e){ return e && e.job === 'buy'; })) ents.push(JSON.parse(JSON.stringify(want)));
+    if (!d) d = st.days[k] = {};
+    d.entries = ents;
+    return 1;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
@@ -1170,6 +1202,7 @@
       seedSales(st, SEED_SALES_DEC7);
       seedBuyExceptions(st);
     }
+    if (prev < 16) seedBuyExc16(st);
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1186,6 +1219,7 @@
     if (prev === 12) return 'sales3';
     if (prev === 13) return 'sales4';
     if (prev === 14) return 'sales5';
+    if (prev === 15) return 'buy16';
     return 'sales';
   }
 
@@ -3303,6 +3337,8 @@
       ? '자동차용품 12/4(금) 주정산 550,000원(11/30~12/4)을 채웠습니다'
       : seededNow === 'sales5'
       ? '자동차용품 12/7 35개·12/8 19개와 구매대행 12/7 8시간·12/8 7시간을 채웠습니다 (이번 주 54개 · 정산은 12/11 금요일)'
+      : seededNow === 'buy16'
+      ? '12/8(화) 구매대행을 09:00–17:00(점심 1시간 제외 7시간)으로 수정했습니다'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
