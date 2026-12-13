@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 16;
+  var SEED_VERSION = 17;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -835,6 +835,14 @@
   var SEED_SALES_DEC7 = {
     '2026-12-07': { n:35 },
     '2026-12-08': { n:19 }
+  };
+  /* 12/9(수) 18개 · 12/10(목) 18개 · 12/11(금) 25개 판매 — 이번 주(12/7~12/11) 누계 115개.
+     비어 있는 칸만 채우므로 화영님이 폰에서 직접 넣은 값은 덮어쓰지 않는다.
+     주정산 금액은 아직 정해지지 않아 넣지 않는다(금요일 12/11 정산액 칸은 비워 둔다). */
+  var SEED_SALES_DEC9 = {
+    '2026-12-09': { n:18 },
+    '2026-12-10': { n:18 },
+    '2026-12-11': { n:25 }
   };
   /* 12/7(월) 구매대행 실근무 8시간 · 12/8(화) 실근무 7시간(09:00–17:00 · 점심 1시간 제외) —
      그 두 날만 기본 시간표(08:30–17:00 · 7.5시간)와 다르다.
@@ -1203,6 +1211,7 @@
       seedBuyExceptions(st);
     }
     if (prev < 16) seedBuyExc16(st);
+    if (prev < 17) seedSales(st, SEED_SALES_DEC9);
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1220,6 +1229,7 @@
     if (prev === 13) return 'sales4';
     if (prev === 14) return 'sales5';
     if (prev === 15) return 'buy16';
+    if (prev === 16) return 'sales6';
     return 'sales';
   }
 
@@ -3339,6 +3349,8 @@
       ? '자동차용품 12/7 35개·12/8 19개와 구매대행 12/7 8시간·12/8 7시간을 채웠습니다 (이번 주 54개 · 정산은 12/11 금요일)'
       : seededNow === 'buy16'
       ? '12/8(화) 구매대행을 09:00–17:00(점심 1시간 제외 7시간)으로 수정했습니다'
+      : seededNow === 'sales6'
+      ? '자동차용품 12/9 18개·12/10 18개·12/11 25개를 채웠습니다 (이번 주 115개 · 주정산 미정)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
