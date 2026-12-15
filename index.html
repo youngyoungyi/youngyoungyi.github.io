@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 18;
+  var SEED_VERSION = 19;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -846,12 +846,13 @@
     '2026-12-10': { n:18 },
     '2026-12-11': { n:25 }
   };
-  /* 12/7(월) 구매대행 실근무 8시간 · 12/8(화) 실근무 7시간(09:00–17:00 · 점심 1시간 제외) —
-     그 두 날만 기본 시간표(08:30–17:00 · 7.5시간)와 다르다.
-     12/7은 근무 시간대(08:30–17:00) 그대로 점심 30분만 빼고, 12/8은 09:00–17:00에서 점심 1시간을 뺀다. */
+  /* 12/7(월) 구매대행 실근무 8시간 · 12/8(화)·12/15(화) 실근무 7시간(09:00–17:00 · 점심 1시간 제외) —
+     그 날들만 기본 시간표(08:30–17:00 · 7.5시간)와 다르다.
+     12/7은 근무 시간대(08:30–17:00) 그대로 점심 30분만 빼고, 12/8·12/15는 09:00–17:00에서 점심 1시간을 뺀다. */
   var SEED_BUY_EXC = {
     '2026-12-07': seedRow('buy','08:30','17:00','실근무 8시간 (예외)', 30, '12:00'),
-    '2026-12-08': seedRow('buy','09:00','17:00','실근무 7시간', 60, '12:00')
+    '2026-12-08': seedRow('buy','09:00','17:00','실근무 7시간', 60, '12:00'),
+    '2026-12-15': seedRow('buy','09:00','17:00','실근무 7시간', 60, '12:00')
   };
   /* seedVersion 1에서 저장된 구매대행 두 칸(09:00–12:00 + 13:00–17:00)을
      한 칸(09:00–17:00)으로 합친다. (예전 구조의 점심 1시간 제외는 아래 migrateBuyBreak이 정리한다)
@@ -1167,6 +1168,36 @@
     d.entries = ents;
     return 1;
   }
+  /* seedVersion 18 → 19: 12/15(화) 구매대행 실제 근무는 09:00–17:00 · 점심 1시간 제외 7시간(화영님 확인).
+     - 아직 손대지 않은 기본 칸(08:30–17:00 · 점심 1시간 · 메모 없음)만 새 값으로 바꾼다.
+     - 화영님이 직접 고친 시간·메모·휴무 표시·판매 개수·수당·설정은 절대 건드리지 않는다. */
+  function seedBuyExc19(st){
+    var k = '2026-12-15';
+    var want = SEED_BUY_EXC[k];
+    var d = st.days[k];
+    var off = (d && Array.isArray(d.off)) ? d.off : [];
+    if (off.some(function(o){ return o && o.job === 'buy'; })) return 0;        // 구매대행 휴무로 표시한 날
+    if (d && Array.isArray(d.entries)){
+      if (!d.entries.length) return 0;                                           // 하루 전체 휴무
+      var hit = -1;
+      d.entries.forEach(function(e, i){
+        if (!e || e.job !== 'buy') return;
+        if (e.start === '08:30' && e.end === '17:00' && brkMinOf(e) === 60 &&
+            !e.note) hit = i;                                                    // 손대지 않은 기본 칸만
+      });
+      if (hit >= 0){ d.entries[hit] = JSON.parse(JSON.stringify(want)); return 1; }
+      if (d.entries.some(function(e){ return e && e.job === 'buy'; })) return 0;  // 직접 고친 시간은 보존
+      d.entries.push(JSON.parse(JSON.stringify(want)));
+      return 1;
+    }
+    var ents = defaultEntries(k).map(function(e){
+      return (e && e.job === 'buy') ? JSON.parse(JSON.stringify(want)) : e;
+    });
+    if (!ents.some(function(e){ return e && e.job === 'buy'; })) ents.push(JSON.parse(JSON.stringify(want)));
+    if (!d) d = st.days[k] = {};
+    d.entries = ents;
+    return 1;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
@@ -1215,6 +1246,7 @@
     if (prev < 16) seedBuyExc16(st);
     if (prev < 17) seedSales(st, SEED_SALES_DEC9);
     if (prev < 18) seedWeekAmount(st);        // 12/11(금) 주정산 650,000원(12/7~12/11 · 115개)
+    if (prev < 19) seedBuyExc19(st);          // 12/15(화) 구매대행 09:00–17:00 · 점심 1시간 제외 7시간
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1234,6 +1266,7 @@
     if (prev === 15) return 'buy16';
     if (prev === 16) return 'sales6';
     if (prev === 17) return 'sales7';
+    if (prev === 18) return 'buy19';
     return 'sales';
   }
 
@@ -3357,6 +3390,8 @@
       ? '자동차용품 12/9 18개·12/10 18개·12/11 25개를 채웠습니다 (이번 주 115개 · 주정산 미정)'
       : seededNow === 'sales7'
       ? '자동차용품 12/11(금) 주정산 650,000원(12/7~12/11 · 115개)을 채웠습니다'
+      : seededNow === 'buy19'
+      ? '12/15(화) 구매대행을 09:00–17:00(점심 1시간 제외 7시간)으로 반영했습니다'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
