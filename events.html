@@ -259,7 +259,7 @@
 
 <script id="snapshot" type="application/json">{
   "version": 1,
-  "updatedAt": "2026-12-13T12:48:00+09:00",
+  "updatedAt": "2026-12-17T14:29:00+09:00",
   "note": "화영님의 체험단·기프티콘 응모 현황. 개인정보(이름·전화번호)는 이 파일에도 넣지 않는다.",
   "statusLabels": [
     "응모전",
@@ -441,8 +441,8 @@
       "appliedAt": "2026-12-13",
       "announceAt": "2026-12-16",
       "announceNote": "국가보훈부 블로그",
-      "status": "응모완료",
-      "memo": "",
+      "status": "미당첨",
+      "memo": "12/16 15:03 발표(blog.naver.com/mpvalove/224518921173) · 당첨자 70명 끝 4자리 3786 없음",
       "howTo": "네이버폼 설문(8단계·약 6분) 후 이름·휴대폰 번호 입력",
       "caution": "링크 접속 시 네이버 로그인 화면으로 넘어감 = 로그인 필수. 1인 1회.",
       "tag": "설문"
@@ -609,6 +609,7 @@
   /* ---------- dday chip ---------- */
   function chipFor(e) {
     var entered = e.status !== "응모전";
+    if (e.status === "당첨" || e.status === "미당첨") return "";
     if (entered) {
       var d = diff(e.announceAt);
       if (d === null) return '<span class="dday over">발표일 미정</span>';
