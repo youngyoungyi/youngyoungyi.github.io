@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 20;
+  var SEED_VERSION = 21;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -852,6 +852,14 @@
   var SEED_SALES_DEC14 = {
     '2026-12-14': { n:23 },
     '2026-12-15': { n:26 }
+  };
+  /* 12/16(수) 25개 · 12/17(목) 17개 · 12/18(금) 29개 판매 — 이번 주(12/14~12/18) 총 120개.
+     비어 있는 칸만 채우므로 화영님이 폰에서 직접 넣은 값은 덮어쓰지 않는다.
+     12/18(금) 주정산 금액은 아직 받지 못해 비워 둔다(화영님이 직접 적으면 그 값이 남는다). */
+  var SEED_SALES_DEC16 = {
+    '2026-12-16': { n:25 },
+    '2026-12-17': { n:17 },
+    '2026-12-18': { n:29 }
   };
   /* 12/7(월) 구매대행 실근무 8시간 · 12/8(화)·12/15(화) 실근무 7시간(09:00–17:00 · 점심 1시간 제외) —
      그 날들만 기본 시간표(08:30–17:00 · 7.5시간)와 다르다.
@@ -1255,6 +1263,7 @@
     if (prev < 18) seedWeekAmount(st);        // 12/11(금) 주정산 650,000원(12/7~12/11 · 115개)
     if (prev < 19) seedBuyExc19(st);          // 12/15(화) 구매대행 09:00–17:00 · 점심 1시간 제외 7시간
     if (prev < 20) seedSales(st, SEED_SALES_DEC14);   // 12/14 23개 · 12/15 26개 (이번 주 49개)
+    if (prev < 21) seedSales(st, SEED_SALES_DEC16);   // 12/16 25개 · 12/17 17개 · 12/18 29개 (이번 주 120개)
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1276,6 +1285,7 @@
     if (prev === 17) return 'sales7';
     if (prev === 18) return 'buy19';
     if (prev === 19) return 'sales8';
+    if (prev === 20) return 'sales9';
     return 'sales';
   }
 
@@ -3403,6 +3413,8 @@
       ? '12/15(화) 구매대행을 09:00–17:00(점심 1시간 제외 7시간)으로 반영했습니다'
       : seededNow === 'sales8'
       ? '자동차용품 12/14 23개·12/15 26개를 채웠습니다 (이번 주 49개 · 정산은 12/18 금요일)'
+      : seededNow === 'sales9'
+      ? '자동차용품 12/16 25개·12/17 17개·12/18 29개를 채웠습니다 (이번 주 120개 · 주정산 미정)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
