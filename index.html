@@ -777,7 +777,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 25;
+  var SEED_VERSION = 26;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -883,6 +883,12 @@
   var SEED_SALES_DEC28 = {
     '2026-12-28': { n:30 },
     '2026-12-29': { n:33 }
+  };
+  /* 12/30(수) 28개 판매 — 이번 주(12/28~12/31) 누계 91개.
+     비어 있는 칸만 채우므로 화영님이 폰에서 직접 넣은 값은 덮어쓰지 않는다.
+     주정산 금액은 아직 알려지지 않아 비워 둔다(금요일 1/1 한 칸에 한 번 적는 구조). */
+  var SEED_SALES_DEC30 = {
+    '2026-12-30': { n:28 }
   };
   /* 12/7(월)·12/14(월)·12/16(수)·12/18(금) 구매대행 실근무 8시간(08:30–17:00 · 점심 30분 제외) ·
      12/8(화)·12/15(화)·12/23(수) 실근무 7시간(09:00–17:00 · 점심 1시간 제외) —
@@ -1346,6 +1352,7 @@
     if (prev < 23) seedBuyExc23(st);     // 12/14·12/16·12/18 8시간 · 12/23 7시간 (사진 근무시간표)
     if (prev < 24) seedWeekAmount(st);        // 12/18(금) 주정산 550,000원 · 12/25(금) 주정산 500,000원
     if (prev < 25) seedSales(st, SEED_SALES_DEC28);   // 12/28 30개 · 12/29 33개 (이번 주 63개)
+    if (prev < 26) seedSales(st, SEED_SALES_DEC30);   // 12/30 28개 (이번 주 91개 · 12월 483개)
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1372,6 +1379,7 @@
     if (prev === 22) return 'buy23';
     if (prev === 23) return 'sales11';
     if (prev === 24) return 'sales12';
+    if (prev === 25) return 'sales13';
     return 'sales';
   }
 
@@ -3509,6 +3517,8 @@
       ? '자동차용품 12/18(금) 주정산 550,000원(12/14~12/18 · 120개)과 12/25(금) 주정산 500,000원(12/21~12/24 · 114개)을 채웠습니다'
       : seededNow === 'sales12'
       ? '자동차용품 12/28 30개·12/29 33개를 채웠습니다 (이번 주 63개 · 주정산 미정)'
+      : seededNow === 'sales13'
+      ? '자동차용품 12/30 28개를 채웠습니다 (이번 주 91개 · 주정산 미정)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
