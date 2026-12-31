@@ -514,7 +514,9 @@
   var LEGACY_KEY = 'workDashboard.v1';   // 예전 대시보드 키(자동 이전)
   var DAYS = ['일','월','화','수','목','금','토'];
   var ORDER = [1,2,3,4,5,6,0];           // 주간 표시 순서 (월~일)
-  var MIN_WAGE = 10320;                  // 2026년 최저임금 (구매대행·필라테스 시급 기본값)
+  var MIN_WAGE = 10320;                  // 2026년 최저임금 (구매대행·필라테스 시급 기본값 · 저장된 기본값 표시로도 쓴다)
+  var MIN_WAGE_2027 = 10700;             // 2027년 최저임금 (고용노동부 고시 제2026-60호) — 2027-01-01 근무분부터
+  var MIN_WAGE_2027_FROM = '2027-01-01'; // 이 날짜부터 2027년 최저임금 적용
   var GOLF_WAGE = 12000;                 // 스크린골프장 시급 기본값
   var GOLF_PAY_NOTE = '전달 27일~당월 26일 근무분을 매월 30일에 지급 · 11월분(2026-11-30) 입금 완료';
   /* 사장님이 실제로 정산해 준 금액 (확인된 달만). 이 화면 계산과 다르면 카드에 같이 적는다. */
@@ -618,6 +620,28 @@
   }
   function numWon(n){ return Math.round(Number(n) || 0).toLocaleString('ko-KR'); }
   function won(n){ return numWon(n) + '원'; }
+  /* 날짜별 최저임금 — 2026년은 10,320원, 2027-01-01부터 10,700원 */
+  function minWageOn(dateKey){
+    return (String(dateKey || '') >= MIN_WAGE_2027_FROM) ? MIN_WAGE_2027 : MIN_WAGE;
+  }
+  /* 최저임금이 기본 시급인 업무 (구매대행·필라테스). 스크린골프장은 기본 12,000원 그대로 */
+  function minWageJob(id){ return id === 'buy' || id === 'pilates'; }
+  /* 업무의 시급 — 화영님이 직접 넣은 시급은 그대로 두고, 기본값(10,320원)이면 그 날짜의 최저임금을 쓴다.
+     주(週) 계산은 그 주가 속한 정산 달의 월요일 날짜를 넘긴다 (12/28~1/3 주는 12월 정산이라 10,320원). */
+  function rateFor(job, dateKey){
+    var r = Math.max(0, Math.round(Number(job && job.rate) || 0));
+    if (r === MIN_WAGE && minWageJob(job.id)) return minWageOn(dateKey);
+    return r;
+  }
+  /* 시급 입력값 저장 — 보고 있는 달의 최저임금 기본값과 같으면 '기본값(10,320원)' 표시로 두어 날짜별 최저임금을 따라가게 한다.
+     화영님이 다른 금액을 넣으면 그 시급을 그대로 존중한다. */
+  function setJobRate(job, v, ym){
+    v = Math.max(0, Math.round(Number(v) || 0));
+    var defWage = minWageOn(String(ym || todayKey().slice(0,7)) + '-01');
+    if (minWageJob(job.id) && v === defWage) v = MIN_WAGE;
+    job.rate = v;
+    return v;
+  }
   function deltaClass(min){ return min > 0 ? 'pos' : (min < 0 ? 'neg' : ''); }
   function timeNow(){
     var n = new Date();
@@ -777,7 +801,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 28;
+  var SEED_VERSION = 29;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -1375,6 +1399,18 @@
     });
     return changed;
   }
+  /* seedVersion 28 → 29: 2027년 1월부터 구매대행·필라테스 최저임금이 10,320원 → 10,700원으로 오른다.
+     시급은 날짜별로 계산하므로(rateFor) 저장된 기본 시급(10,320원)과 화영님이 직접 넣은 시급은 그대로 둔다.
+     혹시 2027년 기본값(10,700원)이 그대로 저장돼 있으면 기본값 표시(10,320원)로 되돌려,
+     12월은 10,320원 · 2027년 1월부터는 10,700원으로 계산되게 한다. */
+  function migrateMinWage29(st){
+    var changed = 0;
+    (Array.isArray(st.jobs) ? st.jobs : []).forEach(function(j){
+      if (!j || !minWageJob(j.id)) return;
+      if (Math.round(Number(j.rate) || 0) === MIN_WAGE_2027){ j.rate = MIN_WAGE; changed++; }
+    });
+    return changed;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
@@ -1436,6 +1472,7 @@
     if (prev < 26) seedSales(st, SEED_SALES_DEC30);   // 12/30 28개 (이번 주 91개 · 12월 483개)
     if (prev < 27) seedBuyExc27(st);     // 12/28·12/30 8시간 · 12/29 7시간 (사진 근무시간표)
     if (prev < 28) seedBuyExc28(st);     // 12/31 7시간 정정 (화영님 확인 · 12월 165.5시간)
+    if (prev < 29) migrateMinWage29(st); // 2027년 최저임금 10,700원 — 저장된 기본 시급(10,320원)은 그대로 두고 날짜별 계산
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1465,6 +1502,7 @@
     if (prev === 25) return 'sales13';
     if (prev === 26) return 'buy27';
     if (prev === 27) return 'buy28';
+    if (prev === 28) return 'minwage';
     return 'sales';
   }
 
@@ -1815,6 +1853,8 @@
   }
   /* 주휴수당: 소정근로일 개근 + 주 15시간 이상 → min(주간시간,40)/40 × 8시간 × 시급 */
   function weekHoliday(job, ws, ym){
+    /* 주휴수당 시급은 그 주가 속한 정산 달(월요일 날짜) 기준 — 12/28~1/3 주는 12월 정산이라 10,320원,
+       2027-01-04 주부터는 10,700원 */
     var dates = weekDatesFrom(mondayOf(ws));
     var inProg = dates[6] >= todayKey();
     var sched = 0, worked = 0, min = 0, missed = [];
@@ -1840,7 +1880,7 @@
     var enough = min >= HOLIDAY_MIN;
     var on = !!state.settings.holiday && !!job.enabled;
     var amount = (on && full && enough)
-      ? Math.round(Math.min(min, HOLIDAY_FULL) / HOLIDAY_FULL * 8 * (Number(job.rate) || 0))
+      ? Math.round(Math.min(min, HOLIDAY_FULL) / HOLIDAY_FULL * 8 * rateFor(job, mondayOf(ws)))
       : 0;
     var status = 'ok';
     if (!on) status = 'off';
@@ -1878,7 +1918,7 @@
         return h;
       });
     }
-    var rate = Math.max(0, Math.round(Number(job.rate) || 0));
+    var rate = rateFor(job, ym + '-01');
     var base = Math.round(min / 60 * rate);
     var inc = id === 'pilates' ? monthPilInc(ym) : 0;
     var gross = base + holiday + inc;
@@ -2392,14 +2432,14 @@
     var j = s.job;
     var tags = '';
     if (!j.enabled) tags += '<span class="tag">사용 안 함</span>';
-    if (!j.rate) tags += '<span class="tag warn">시급 미설정</span>';
+    if (!s.rate) tags += '<span class="tag warn">시급 미설정</span>';
 
     var cfg = '<div class="mc-cfg">' +
       '<label class="chk"><input type="checkbox" data-edit="ded" data-job="' + j.id + '"' + (s.dedOn ? ' checked' : '') + '><span>3.3% 공제</span></label>' +
       (j.id === 'buy'
         ? '<label class="chk"><input type="checkbox" data-edit="holiday"' + (state.settings.holiday ? ' checked' : '') + '><span>주휴수당</span></label>'
         : '') +
-      '<label class="money"><input type="text" inputmode="numeric" autocomplete="off" value="' + (j.rate ? numWon(j.rate) : '') + '" placeholder="시급" aria-label="' + esc(j.name) + ' 시급" data-edit="rate" data-job="' + j.id + '"><span>원/시</span></label>' +
+      '<label class="money"><input type="text" inputmode="numeric" autocomplete="off" value="' + (s.rate ? numWon(s.rate) : '') + '" placeholder="시급" aria-label="' + esc(j.name) + ' 시급" data-edit="rate" data-job="' + j.id + '"><span>원/시</span></label>' +
     '</div>';
 
     var holFig;
@@ -2534,7 +2574,7 @@
       '</div>' +
       cards +
       '<p class="hint" style="margin-top:10px">' +
-        '세전 급여 = 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스). 3.3% 공제는 소득세 3% + 지방소득세 0.3%로 계산(원 미만 절사)하고, 업무별로 끄고 켤 수 있습니다. 기본 시급은 구매대행·필라테스 ' + numWon(MIN_WAGE) + '원, 스크린골프장 ' + numWon(GOLF_WAGE) + '원이니 실제 시급으로 바꿔 주세요.' +
+        '세전 급여 = 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스). 3.3% 공제는 소득세 3% + 지방소득세 0.3%로 계산(원 미만 절사)하고, 업무별로 끄고 켤 수 있습니다. 기본 시급은 구매대행·필라테스는 최저임금(2026년 ' + numWon(MIN_WAGE) + '원 · 2027년 1월부터 ' + numWon(MIN_WAGE_2027) + '원), 스크린골프장 ' + numWon(GOLF_WAGE) + '원이니 실제 시급과 다르면 바꿔 주세요.' +
       '</p>' +
       '<div class="wk-sales" style="background:#eef2ff;border-color:#dbe4ff;color:#1e40af">' +
         '<span>이 달 자동차용품 · 월~금 ' + ma.n + '개 · 금요일 주정산 ' + won(ma.amt) + '</span>' +
@@ -2689,7 +2729,7 @@
           '<li>기록하지 않은 날은 기본 시간표대로 근무한 것으로 계산됩니다. 쉬는 날은 그 날짜를 눌러 ‘휴무로 표시’를 해 주세요.</li>' +
           '<li><b>구매대행</b>: 2026-11-23부터 · 월~금 08:30–17:00 <b>하루 7.5시간</b>(점심 1시간 제외) = <b>주 37.5시간</b>이고, 개근하면 <b>주휴 7.5시간</b>이 붙습니다. 3.3% 공제. 11/23~11/30 6일 <b>42.5시간</b> + 주휴 8.5시간 = 51시간이면 세전 526,320원·실수령 508,951원입니다(실제 입금 완료). 11/22 이전 날짜는 시작 전이라 계산하지 않습니다.</li>' +
           '<li>3.3% 공제는 세전 급여 × 3.3%를 <b>원 미만 절사</b>해 뺀 금액이 실수령액입니다.</li>' +
-          '<li>기본 시급은 구매대행·필라테스 ' + numWon(MIN_WAGE) + '원, 스크린골프장 ' + numWon(GOLF_WAGE) + '원으로 시작합니다. 월정산 카드에서 실제 시급으로 바꿔 주세요.</li>' +
+          '<li>기본 시급은 구매대행·필라테스는 최저임금(2026년 ' + numWon(MIN_WAGE) + '원 · 2027년 1월부터 ' + numWon(MIN_WAGE_2027) + '원), 스크린골프장 ' + numWon(GOLF_WAGE) + '원으로 시작합니다. 월정산 카드에서 실제 시급으로 바꿔 주세요.</li>' +
           '<li><b>스크린골프장 지급일</b>: 실제로는 <b>' + esc(GOLF_PAY_NOTE) + '</b>. 다만 이 화면의 카드·표는 화영님 요청대로 <b>1일~말일</b> 근무분으로 집계하므로, 카드의 근무시간·실수령액은 지급분과 기간이 다릅니다.</li>' +
         '</ul>' +
       '</div>' +
@@ -3383,9 +3423,9 @@
     if (kind === 'rate'){
       var job = jobById(el.getAttribute('data-job'));
       if (!job) return;
-      job.rate = Math.max(0, Math.round(Number(digits(el.value)) || 0));
+      setJobRate(job, digits(el.value), ui.month);
       save();
-      el.value = job.rate ? numWon(job.rate) : '';
+      el.value = job.rate ? numWon(rateFor(job, ui.month + '-01')) : '';
       patchMonthlyNumbers();
       return;
     }
@@ -3485,7 +3525,7 @@
     if (kind === 'rate'){
       var job = jobById(el.getAttribute('data-job'));
       if (!job) return;
-      job.rate = Math.max(0, Math.round(Number(digits(el.value)) || 0));
+      setJobRate(job, digits(el.value), ui.month);
       saveSoon();
       patchMonthlyNumbers();
       return;
@@ -3608,6 +3648,8 @@
       ? '구매대행 12/28·12/30은 8시간, 12/29는 7시간으로 근무시간표대로 반영했습니다'
       : seededNow === 'buy28'
       ? '구매대행 12/31(목)을 09:00–17:00(점심 1시간 제외 7시간)으로 정정했습니다 (12월 구매대행 165.5시간)'
+      : seededNow === 'minwage'
+      ? '2027년 1월부터 구매대행·필라테스 기본 시급이 최저임금 10,700원으로 바뀝니다 (12월까지는 10,320원 그대로)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
@@ -3623,6 +3665,9 @@
     weekSaleAmt: weekSaleAmt,
     setWeekAmt: setWeekAmt,
     migrateWeekAmounts: migrateWeekAmounts,
+    rateFor: rateFor,
+    minWageOn: minWageOn,
+    setJobRate: setJobRate,
     weekHoliday: weekHoliday,
     jobMonth: jobMonth,
     monthlyTotal: monthlyTotal,
