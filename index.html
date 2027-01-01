@@ -521,12 +521,15 @@
   var GOLF_PAY_NOTE = '전달 27일~당월 26일 근무분을 매월 30일에 지급 · 11월분(2026-11-30) 입금 완료';
   /* 사장님이 실제로 정산해 준 금액 (확인된 달만). 이 화면 계산과 다르면 카드에 같이 적는다. */
   var BUY_PAID = {
-    '2026-11': { net:508951, gross:526320, note:'실근무 42.5시간 + 주휴 8.5시간 = 51시간 · 사장님 정산' }
+    '2026-11': { net:508951, gross:526320, note:'실근무 42.5시간 + 주휴 8.5시간 = 51시간 · 사장님 정산' },
+    '2026-12': { net:1981917, gross:2049552, note:'실근무 165.5시간 + 주휴 33.1시간(5주) = 198.6시간 · 사장님 정산' }
   };
   var HOUR_PX = 34;                      // 주간표 1시간 높이(px)
   var DEDUCT = 0.033;                    // 3.3% (소득세 3% + 지방소득세 0.3%)
   var HOLIDAY_MIN = 15 * 60;             // 주휴수당 최소 주간 근무(분)
   var HOLIDAY_FULL = 40 * 60;            // 주 40시간 = 8시간분 주휴수당
+  /* 법정공휴일 — 그날 예정된 업무가 휴무여도 주휴수당 개근 판정에서 결근으로 보지 않는다 */
+  var PUBLIC_HOLIDAYS = { '2026-12-25':'크리스마스', '2027-01-01':'신정' };
   var MONTH_JOBS = ['buy','pilates','golf'];
 
   /* =========================================================
@@ -801,7 +804,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 30;
+  var SEED_VERSION = 31;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -1424,6 +1427,13 @@
     });
     return changed;
   }
+  /* seedVersion 30 → 31: 주휴수당 계산만 바뀐다.
+     - 법정공휴일 휴무(12/25 크리스마스 · 1/1 신정)는 소정근로일에서 빼고 결근으로 보지 않는다.
+     - 12/1~12/6·12/28~1/3 경계 주는 그 주의 소정근로일이 더 많이 속한 달(12월)에 넣는다.
+     저장된 근무·판매·휴무 기록은 바꿀 것이 없어 그대로 둔다. */
+  function migrateHoliday31(st){
+    return 0;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
@@ -1487,6 +1497,7 @@
     if (prev < 28) seedBuyExc28(st);     // 12/31 7시간 정정 (화영님 확인 · 12월 165.5시간)
     if (prev < 29) migrateMinWage29(st); // 2027년 최저임금 10,700원 — 저장된 기본 시급(10,320원)은 그대로 두고 날짜별 계산
     if (prev < 30) seedNewYearOff30(st); // 2027-01-01(금) 신정 모든 업무 휴무 (자동차용품·구매대행)
+    if (prev < 31) migrateHoliday31(st); // 주휴수당: 공휴일 휴무 제외 + 경계 주 귀속 (저장 기록은 그대로)
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1518,6 +1529,7 @@
     if (prev === 27) return 'buy28';
     if (prev === 28) return 'minwage';
     if (prev === 29) return 'newyear';
+    if (prev === 30) return 'holiday';
     return 'sales';
   }
 
@@ -1866,29 +1878,36 @@
   function deductionOn(id){
     return !!(state.settings.ded && state.settings.ded[id]);
   }
-  /* 주휴수당: 소정근로일 개근 + 주 15시간 이상 → min(주간시간,40)/40 × 8시간 × 시급 */
+  /* 법정공휴일이라 그 업무가 쉬는 날인가 — 그 업무에 '휴무' 표시가 있거나 하루 전체 휴무(entries: [])면 휴무로 본다 */
+  function isPublicHolidayOff(id, k){
+    if (!PUBLIC_HOLIDAYS[k]) return false;
+    if (dayOffJobs(k).some(function(o){ return o && o.job === id; })) return true;
+    var d = state.days[k];
+    return !!(d && Array.isArray(d.entries) && d.entries.length === 0);
+  }
+  /* 주휴수당: 소정근로일 개근 + 주 15시간 이상 → min(주간시간,40)/40 × 8시간 × 시급
+     - 주휴수당 시급은 그 주가 속한 정산 달 기준 — 12/28~1/3 주는 12월 정산이라 10,320원,
+       2027-01-04 주부터는 10,700원
+     - 정산 달(ym)을 넘기면 그 달에 속한 날짜만 센다(12/1~12/6 주는 12/1~12/4만, 12/28~1/3 주는 12/28~12/31만).
+     - 법정공휴일 휴무(12/25 크리스마스 · 1/1 신정)는 소정근로일에서 빼고 결근으로 보지 않는다. */
   function weekHoliday(job, ws, ym){
-    /* 주휴수당 시급은 그 주가 속한 정산 달(월요일 날짜) 기준 — 12/28~1/3 주는 12월 정산이라 10,320원,
-       2027-01-04 주부터는 10,700원 */
     var dates = weekDatesFrom(mondayOf(ws));
     var inProg = dates[6] >= todayKey();
-    var sched = 0, worked = 0, min = 0, missed = [];
+    var sched = 0, worked = 0, min = 0, missed = [], holidays = [];
     if (job.startDate && dates[6] < job.startDate){
-      return { ws:mondayOf(ws), dates:dates, sched:0, worked:0, min:0, missed:[],
+      return { ws:mondayOf(ws), dates:dates, sched:0, worked:0, min:0, missed:[], holidays:[],
                full:false, enough:false, on:false, amount:0, status:'before' };
     }
     dates.forEach(function(k){
       if (!inScope(k)) return;
-      /* 아직 끝나지 않은 주가 다음 달로 넘어가면, 이 달 확정 계산에는 이 달 날짜만 센다
-         (11/30 주의 12/1~12/4를 11월 확정 주휴수당에 넣지 않도록) */
-      if (ym && inProg && String(k).slice(0,7) !== ym) return;
+      if (ym && String(k).slice(0,7) !== ym) return;
       var t = job.template[wdOf(k)];
       var jm = jobMinutes(job.id, k);
       min += jm;
       if (t && t.on){
-        sched++;
-        if (jm > 0) worked++;
-        else missed.push(k);
+        if (jm > 0){ sched++; worked++; }
+        else if (isPublicHolidayOff(job.id, k)) holidays.push(k);   // 공휴일 휴무는 결근이 아니다
+        else { sched++; missed.push(k); }
       }
     });
     var full = sched > 0 && worked === sched;
@@ -1902,7 +1921,7 @@
     else if (inProg && !amount) status = 'doing';      // 아직 끝나지 않은 주
     else if (!full) status = 'miss';
     else if (!enough) status = 'short';
-    return { ws:mondayOf(ws), dates:dates, sched:sched, worked:worked, min:min, missed:missed,
+    return { ws:mondayOf(ws), dates:dates, sched:sched, worked:worked, min:min, missed:missed, holidays:holidays,
              full:full, enough:enough, on:on, amount:amount, status:status };
   }
   /* 그 달 월요일이 있는 주(월~일) 목록 */
@@ -1910,6 +1929,29 @@
     var out = [];
     monthDates(ym).forEach(function(k){ if (wdOf(k) === 1) out.push(k); });
     return out;
+  }
+  /* 그 주가 속한 정산 달 — 소정근로일(요일 시간표)이 가장 많은 달, 같으면 월요일이 속한 달.
+     12/1~12/6 주는 12월, 12/28~1/3 주도 12월, 1/4~1/10 주부터는 1월이다. */
+  function weekMonthOf(job, ws){
+    var dates = weekDatesFrom(mondayOf(ws));
+    var cnt = {}, best = '', bn = 0;
+    dates.forEach(function(k){
+      var t = (job && job.template) ? job.template[wdOf(k)] : null;
+      if (!(t && t.on)) return;
+      var m = String(k).slice(0,7);
+      cnt[m] = (cnt[m] || 0) + 1;
+    });
+    Object.keys(cnt).sort().forEach(function(m){ if (cnt[m] > bn){ best = m; bn = cnt[m]; } });
+    return best || String(mondayOf(ws)).slice(0,7);
+  }
+  /* 그 달에 정산할 주 목록 — 월요일이 그 달에 있는 주와 1일이 낀 앞 주까지 보고, 정산 달이 ym인 주만 고른다.
+     (11/30~12/6 주는 12월에만, 12/28~1/3 주는 12월에만 들어가 겹쳐 세지 않는다) */
+  function weeksForMonth(job, ym){
+    var list = weeksOfMonth(ym).slice();
+    var first = monthDates(ym)[0];
+    var lead = mondayOf(first);
+    if (lead !== first && list.indexOf(lead) === -1) list.unshift(lead);
+    return list.filter(function(ws){ return weekMonthOf(job, ws) === ym; });
   }
   function jobMonth(id, ym){
     var job = jobById(id);
@@ -1923,7 +1965,7 @@
     });
     var weeks = [], holiday = 0;
     if (id === 'buy'){
-      weeks = weeksOfMonth(ym).filter(function(ws){
+      weeks = weeksForMonth(job, ym).filter(function(ws){
         if (job.startDate && ws < mondayOf(job.startDate)) return false;   // 시작 전 주는 계산하지 않음
         if (ui.mtMode !== 'all' && ws > todayKey()) return false;          // 아직 오지 않은 주
         return true;
@@ -2334,7 +2376,7 @@
     var wa = weekAuto(ws);
     var isThis = ws === mondayOf(todayKey());
     var buy = jobById('buy');
-    var hol = (buy && buy.enabled) ? weekHoliday(buy, ws, ws.slice(0,7)) : null;
+    var hol = (buy && buy.enabled) ? weekHoliday(buy, ws, weekMonthOf(buy, ws)) : null;
     var avgUnit = wa.n ? Math.round(wa.amt / wa.n) : 0;
     var perDay = wa.saleDays ? Math.round(wa.n / wa.saleDays * 10) / 10 : 0;
     var friP = parseKey(wa.fri);
@@ -2352,7 +2394,7 @@
     var holLine = '';
     if (hol){
       var holTxt = hol.status === 'ok'
-        ? won(hol.amount) + ' 발생 · 주 ' + hoursNum(hol.min) + '시간 개근'
+        ? won(hol.amount) + ' 발생 · 주 ' + hoursNum(hol.min) + '시간 근무' + (hol.holidays.length ? ' (공휴일 휴무 ' + hol.holidays.length + '일 제외)' : ' 개근')
         : hol.status === 'off' ? '주휴수당 꺼짐'
         : hol.status === 'before' ? '구매대행 시작 전'
         : hol.status === 'doing' ? '이번 주 진행 중 · 지금까지 ' + hoursNum(hol.min) + '시간'
@@ -2501,11 +2543,11 @@
         var p0 = parseKey(w.ws), p6 = parseKey(w.dates[6]);
         return '<div class="hrow">' +
           '<div class="hwk">' + p0.m + '/' + p0.d + '–' + p6.m + '/' + p6.d + ' ' + statusTag(w.status) +
-            '<small>' + (w.status === 'doing' ? '이번 주 진행 중 · 지금까지 ' + hoursNum(w.min) + '시간' : '주 ' + hoursNum(w.min) + '시간 · 근무 ' + w.worked + '/' + w.sched + '일') + '</small></div>' +
+            '<small>' + (w.status === 'doing' ? '이번 주 진행 중 · 지금까지 ' + hoursNum(w.min) + '시간' : '주 ' + hoursNum(w.min) + '시간 · 근무 ' + w.worked + '/' + w.sched + '일' + ((w.holidays && w.holidays.length) ? ' · 공휴일 휴무 ' + w.holidays.length + '일' : '')) + '</small></div>' +
           '<div class="amt' + (w.amount ? '' : ' dim') + '" id="hw-' + w.ws + '">' + (w.amount ? won(w.amount) : '—') + '</div>' +
         '</div>';
       }).join('') + '</div>' +
-      '<p class="hint" style="margin-top:6px">주휴수당 = min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 소정근로일(월~금) 개근하고 주 15시간 이상일 때 발생하며, 월요일이 그 달에 속한 주로 셉니다. 구매대행 기본 시간표(주 37.5시간)면 주휴 7.5시간분입니다.</p>';
+      '<p class="hint" style="margin-top:6px">주휴수당 = min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 소정근로일(월~금) 개근하고 주 15시간 이상일 때 발생하며, 법정공휴일 휴무(크리스마스·신정)는 결근으로 보지 않습니다. 주의 근무일이 더 많이 속한 달로 셉니다(12/1~12/6·12/28~1/3 주는 12월). 구매대행 기본 시간표(주 37.5시간)면 주휴 7.5시간분입니다.</p>';
     }
 
     var paid = j.id === 'buy' ? BUY_PAID[s.ym] : null;
@@ -2738,7 +2780,7 @@
         '<ul class="bullets">' +
           '<li><b>주정산(자동차용품)</b>: 판매 <b>개수는 월~금 날마다</b> 적고, 정산 <b>금액은 금요일 하루</b>에 그 주(월~금) 판매분을 <b>한 번만</b> 적습니다. 사업자 정산이라 3.3% 공제 없이 입력한 금액 그대로입니다.</li>' +
           '<li><b>월정산(구매대행·필라테스·스크린골프장)</b>: 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스) = 세전 급여, 여기서 3.3%를 빼면 실수령액입니다.</li>' +
-          '<li><b>주휴수당</b>: min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 그 주 소정근로일(월~금)에 휴무·결근이 없고 주 15시간 이상일 때 발생합니다.</li>' +
+          '<li><b>주휴수당</b>: min(주간 근무시간, 40) ÷ 40 × 8시간 × 시급. 그 주 소정근로일(월~금)에 휴무·결근이 없고(법정공휴일 휴무는 결근으로 보지 않음) 주 15시간 이상일 때 발생합니다. 주의 소정근로일이 더 많이 속한 달로 셉니다(12/1~12/6·12/28~1/3 주는 12월).</li>' +
           '<li>구매대행(08:30–17:00)과 자동차용품(09:00–17:00)은 같은 시간대에 함께 하는 업무라 총 근무시간에는 한 번만 들어갑니다. 급여는 각각 주정산·월정산으로 따로 계산됩니다.</li>' +
           '<li><b>구매대행 점심·휴게</b>: 구매대행은 08:30–17:00을 <b>한 칸</b>으로 두고 <b>점심 1시간(12:00–13:00)을 빼 하루 7.5시간</b>으로 셉니다(사장님 정산 기준). 실제로 점심을 뺀 시간이 다른 날은 날짜를 눌러 연 편집 시트의 구매대행 칸에서 30분·1시간·1시간 30분을 고르면 그 날만 실근무가 달라집니다.</li>' +
           '<li>기록하지 않은 날은 기본 시간표대로 근무한 것으로 계산됩니다. 쉬는 날은 그 날짜를 눌러 ‘휴무로 표시’를 해 주세요.</li>' +
@@ -3150,8 +3192,8 @@
       rows.push([]);
       rows.push(['[주별 주휴수당 · 구매대행]']);
       rows.push(['주 시작','주 종료','주간 근무시간','소정근로일','근무일','개근','주휴수당(원)']);
-      weeksOfMonth(ym).forEach(function(ws){
-        var h = weekHoliday(buy, ws);
+      weeksForMonth(buy, ym).forEach(function(ws){
+        var h = weekHoliday(buy, ws, ym);
         var d = weekDatesFrom(ws);
         rows.push([d[0], d[6], hrs(h.min), h.sched, h.worked, h.full ? 'O' : 'X', h.amount]);
       });
@@ -3667,6 +3709,8 @@
       ? '2027년 1월부터 구매대행·필라테스 기본 시급이 최저임금 10,700원으로 바뀝니다 (12월까지는 10,320원 그대로)'
       : seededNow === 'newyear'
       ? '2027-01-01(금) 신정은 모든 업무 휴무로 표시했습니다 (자동차용품·구매대행)'
+      : seededNow === 'holiday'
+      ? '주휴수당 계산을 고쳤습니다 (공휴일 휴무는 결근 아님 · 12월 구매대행 주휴 341,592원·실수령 1,981,917원)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
@@ -3686,6 +3730,9 @@
     minWageOn: minWageOn,
     setJobRate: setJobRate,
     weekHoliday: weekHoliday,
+    weekMonthOf: weekMonthOf,
+    weeksForMonth: weeksForMonth,
+    isPublicHolidayOff: isPublicHolidayOff,
     jobMonth: jobMonth,
     monthlyTotal: monthlyTotal,
     weekHours: weekHours,
