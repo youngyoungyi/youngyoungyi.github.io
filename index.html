@@ -801,7 +801,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 29;
+  var SEED_VERSION = 30;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -825,10 +825,13 @@
   };
   /* 업무별로 쉬는 날 — 근무 기록을 통째로 만들면 그날 전체가 ‘기록된 날’이 되므로,
      그 업무만 기본 시간표에서 빼는 표시로 둔다.
-     12/25(금)은 크리스마스로 그날 예정된 모든 업무(자동차용품·구매대행)가 휴무다. */
+     12/25(금)은 크리스마스로 그날 예정된 모든 업무(자동차용품·구매대행)가 휴무다.
+     2027-01-01(금)은 신정으로 그날 예정된 모든 업무(자동차용품·구매대행)가 휴무다.
+     (빨간날이 주말이면 스크린골프장은 여는 날이지만, 1/1은 금요일이라 스크린·필라테스는 원래 근무일이 아니다.) */
   var SEED_OFF = {
     '2026-11-30': [ { job:'pilates', note:'휴가' } ],
-    '2026-12-25': [ { job:'auto', note:'크리스마스 휴무' }, { job:'buy', note:'크리스마스 휴무' } ]
+    '2026-12-25': [ { job:'auto', note:'크리스마스 휴무' }, { job:'buy', note:'크리스마스 휴무' } ],
+    '2027-01-01': [ { job:'auto', note:'신정 휴무' }, { job:'buy', note:'신정 휴무' } ]
   };
   /* 지난주(11/23~11/27) 자동차용품 판매 개수와 11/27(금) 주정산 금액.
      판매 개수는 월~금 날마다, 정산액은 그 주 금요일 한 칸에만 넣는다. */
@@ -1028,6 +1031,16 @@
      아직 아무 기록도 없고 사용자가 직접 근무·휴무·판매를 적지 않은 날에만 휴무 표시를 넣는다. */
   function seedChristmasOff(st){
     var k = '2026-12-25';
+    var d = st.days[k];
+    if (d && (d.entries !== undefined || d.off || d.sale || d.pilInc)) return 0;  // 직접 손댄 날은 보존
+    if (!d) d = st.days[k] = {};
+    d.off = JSON.parse(JSON.stringify(SEED_OFF[k]));
+    return 1;
+  }
+  /* seedVersion 29 → 30: 2027-01-01(금)은 신정으로 모든 업무(auto·buy) 휴무.
+     아직 아무 기록도 없고 사용자가 직접 근무·휴무·판매를 적지 않은 날에만 휴무 표시를 넣는다. */
+  function seedNewYearOff30(st){
+    var k = '2027-01-01';
     var d = st.days[k];
     if (d && (d.entries !== undefined || d.off || d.sale || d.pilInc)) return 0;  // 직접 손댄 날은 보존
     if (!d) d = st.days[k] = {};
@@ -1473,6 +1486,7 @@
     if (prev < 27) seedBuyExc27(st);     // 12/28·12/30 8시간 · 12/29 7시간 (사진 근무시간표)
     if (prev < 28) seedBuyExc28(st);     // 12/31 7시간 정정 (화영님 확인 · 12월 165.5시간)
     if (prev < 29) migrateMinWage29(st); // 2027년 최저임금 10,700원 — 저장된 기본 시급(10,320원)은 그대로 두고 날짜별 계산
+    if (prev < 30) seedNewYearOff30(st); // 2027-01-01(금) 신정 모든 업무 휴무 (자동차용품·구매대행)
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1503,6 +1517,7 @@
     if (prev === 26) return 'buy27';
     if (prev === 27) return 'buy28';
     if (prev === 28) return 'minwage';
+    if (prev === 29) return 'newyear';
     return 'sales';
   }
 
@@ -3650,6 +3665,8 @@
       ? '구매대행 12/31(목)을 09:00–17:00(점심 1시간 제외 7시간)으로 정정했습니다 (12월 구매대행 165.5시간)'
       : seededNow === 'minwage'
       ? '2027년 1월부터 구매대행·필라테스 기본 시급이 최저임금 10,700원으로 바뀝니다 (12월까지는 10,320원 그대로)'
+      : seededNow === 'newyear'
+      ? '2027-01-01(금) 신정은 모든 업무 휴무로 표시했습니다 (자동차용품·구매대행)'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
