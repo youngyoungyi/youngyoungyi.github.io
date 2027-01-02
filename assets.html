@@ -363,7 +363,7 @@
       <div class="fold-b">
         <p>계좌를 누르면 <b>금액 · 현재 평가액(선택) · 메모</b>를 바로 넣을 수 있어요. 숫자 키패드로 입력하면 쉼표가 저절로 붙고, 저장하면 마지막 수정 시간이 기록돼요.</p>
         <p>분류 오른쪽 <b>＋</b>로 그 분류에 바로 넣거나, 맨 아래 <b>＋ 항목 추가</b>에서 분류를 골라 넣을 수 있어요(청약·연금, 부동산·보증금, 부채·대출 등).</p>
-        <p>기본 항목은 <b>입출금 통장을 뺀 예적금·투자 계좌 17곳</b>이에요(청약·ISA·미국투자·외화 포함). 안 쓰는 항목은 눌러서 삭제해도 돼요.</p>
+        <p>기본 항목은 <b>입출금 통장을 뺀 예적금·투자 계좌 19곳</b>이에요(퇴직연금·RP·청약·ISA·미국투자·외화 포함). 안 쓰는 항목은 눌러서 삭제해도 돼요.</p>
         <p><b>통화</b>에서 <b>달러 $</b>를 고르면 그 항목은 달러로 입력·표시되고(예: $1,000 → 약 1,450,000원), 합계에는 환율로 원화 환산되어 들어가요.</p>
       </div>
     </details>
@@ -500,6 +500,9 @@
   var APP_ID = 'assets-dashboard';
   var MAX_AMOUNT = 9999999999999;
   var DEFAULT_RATE = 1450;
+  /* 기본 계좌 목록의 버전. 목록에 기본 계좌를 더하면 올리고, 그 항목에 추가된 버전(4번째 값)을 적는다.
+     1 = 최초 17곳, 2 = 퇴직연금·RP 2곳 추가(19곳). */
+  var SEED_VERSION = 2;
 
   var CATS = [
     { id:'bank',    name:'은행',          color:'#2563eb', kind:'asset' },
@@ -513,13 +516,14 @@
   var CAT_MAP = {};
   CATS.forEach(function(c){ CAT_MAP[c.id] = c; });
 
+  /* [이름, 분류, 통화, 추가된 seedVersion(없으면 1)] — 순서 = 화면 표시 순서 */
   var DEFAULT_ITEMS = [
     ['케이뱅크 ①','bank','KRW'], ['케이뱅크 ②','bank','KRW'], ['기업은행','bank','KRW'], ['국민은행','bank','KRW'],
     ['토스뱅크 ①','bank','KRW'], ['토스뱅크 ②','bank','KRW'], ['신한은행','bank','KRW'], ['우리은행','bank','KRW'],
-    ['한국투자증권','stock','KRW'], ['NH투자증권 (농협)','stock','KRW'], ['미래에셋 · 일반','stock','KRW'], ['미래에셋 · ISA','stock','KRW'],
+    ['한국투자증권','stock','KRW'], ['한국투자증권 · RP','stock','KRW',2], ['NH투자증권 (농협)','stock','KRW'], ['미래에셋 · 일반','stock','KRW'], ['미래에셋 · ISA','stock','KRW'],
     ['미래에셋 · 미국투자','stock','USD'], ['토스증권 (외화)','stock','USD'], ['삼성증권','stock','KRW'],
     ['업비트','coin','KRW'],
-    ['우리은행 · 주택청약','savings','KRW']
+    ['우리은행 · 주택청약','savings','KRW'], ['신한은행 · 퇴직연금','savings','KRW',2]
   ];
 
   /* ---------- helpers ---------- */
@@ -677,15 +681,40 @@
   }
 
   /* ---------- data ---------- */
+  function defaultItem(d){
+    return { id: uid(), name: d[0], cat: d[1], currency: d[2] || 'KRW', amount: 0, value: null, memo: '', updatedAt: null };
+  }
+
   function seedState(){
     return {
       version: 1,
+      seedVersion: SEED_VERSION,
       settings: { usdRate: DEFAULT_RATE },
-      items: DEFAULT_ITEMS.map(function(d){
-        return { id: uid(), name: d[0], cat: d[1], currency: d[2] || 'KRW', amount: 0, value: null, memo: '', updatedAt: null };
-      }),
+      items: DEFAULT_ITEMS.map(function(d){ return defaultItem(d); }),
       snapshots: {}
     };
+  }
+
+  /* 기본 계좌 목록이 늘어난 뒤(seedVersion) 기존 저장 데이터에는 새 기본 계좌만 덧붙인다.
+     저장된 금액·평가액·메모·환율·스냅샷·사용자가 추가/삭제한 항목은 건드리지 않는다.
+     같은 분류·이름의 계좌가 이미 있으면(직접 추가한 경우) 건너뛴다. */
+  function migrateDefaults(st){
+    var prev = Math.max(0, Math.floor(Number(st.seedVersion) || 0));
+    var from = prev < 1 ? 1 : prev;   // seedVersion이 없던 예전 데이터(17곳)는 1로 본다
+    var needVersion = prev !== SEED_VERSION;
+    var changed = false;
+    var have = {};
+    st.items.forEach(function(it){ have[it.cat + '|' + it.name] = true; });
+    DEFAULT_ITEMS.forEach(function(d){
+      if ((d[3] || 1) <= from) return;
+      var key = d[1] + '|' + d[0];
+      if (have[key]) return;
+      st.items.push(defaultItem(d));
+      have[key] = true;
+      changed = true;
+    });
+    st.seedVersion = SEED_VERSION;
+    return changed || needVersion;
   }
 
   function normalizeData(raw){
@@ -740,7 +769,8 @@
     if (raw.settings && isFinite(Number(raw.settings.usdRate)) && Number(raw.settings.usdRate) >= 1) {
       usdRate = Math.min(Math.round(Number(raw.settings.usdRate)), 1000000);
     }
-    return { items: items, snapshots: snaps, settings: { usdRate: usdRate } };
+    var seedVersion = Math.max(0, Math.floor(Number(raw.seedVersion) || 0));
+    return { items: items, snapshots: snaps, settings: { usdRate: usdRate }, seedVersion: seedVersion };
   }
 
   function loadState(){
@@ -748,7 +778,11 @@
       var raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         var n = normalizeData(JSON.parse(raw));
-        return { version: 1, settings: n.settings, items: n.items, snapshots: n.snapshots };
+        var st = { version: 1, seedVersion: n.seedVersion, settings: n.settings, items: n.items, snapshots: n.snapshots };
+        if (migrateDefaults(st)) {
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(st)); } catch (e) {}
+        }
+        return st;
       }
     } catch (e) {}
     return seedState();
@@ -1445,6 +1479,7 @@
     var payload = {
       app: APP_ID,
       version: 1,
+      seedVersion: state.seedVersion,
       exportedAt: new Date().toISOString(),
       settings: state.settings,
       items: state.items,
@@ -1469,7 +1504,8 @@
       try {
         var data = JSON.parse(String(reader.result));
         var norm = normalizeData(data);
-        state = { version: 1, settings: norm.settings, items: norm.items, snapshots: norm.snapshots };
+        state = { version: 1, seedVersion: norm.seedVersion, settings: norm.settings, items: norm.items, snapshots: norm.snapshots };
+        migrateDefaults(state);
         saveState();
         renderAll();
         toast('백업을 가져왔어요 · 항목 ' + state.items.length + '개');
