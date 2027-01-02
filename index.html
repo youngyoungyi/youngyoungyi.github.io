@@ -253,6 +253,14 @@
   .mtotal .v small{font-size:13px;font-weight:800;margin-left:2px;color:#c7d2e4}
   .mtotal .brk{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:7px;font-size:11.5px;color:#b6c4dc;font-weight:700}
   .mtotal .brk b{color:#fff;font-weight:800;font-variant-numeric:tabular-nums}
+  .mtotal .mtop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .mtotal .mlink{font-size:10.5px;font-weight:800;color:#93c5fd;text-decoration:none;white-space:nowrap}
+  .mtotal .m4{display:flex;flex-direction:column;gap:5px;margin-top:10px}
+  .mtotal .m4r{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:6px 9px}
+  .mtotal .m4n{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:800;color:#e2e8f0;white-space:nowrap}
+  .mtotal .m4n .dot{width:8px;height:8px;border-radius:3px}
+  .mtotal .m4t{font-style:normal;font-size:10px;font-weight:700;color:#93a4c0;white-space:nowrap}
+  .mtotal .m4r b{margin-left:auto;font-size:14px;font-weight:800;color:#fff;font-variant-numeric:tabular-nums;letter-spacing:-.03em;white-space:nowrap}
   .mc{border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:10px;background:#fff}
   .mc.dim{opacity:.55}
   .mc-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -804,7 +812,7 @@
      - 한 번만 깔리고(seedVersion), 사용자가 직접 고친 날짜는 절대 덮어쓰지 않는다.
      - 기본 시간표와 다른 날만 기록했고, 나머지 날짜는 기본 시간표로 계산된다.
      ========================================================= */
-  var SEED_VERSION = 31;
+  var SEED_VERSION = 32;
   function seedRow(job, start, end, note, breakMin, breakStart){
     var r = { job:job, start:start, end:end, note:note || '' };
     if (breakMin){ r.breakMin = breakMin; r.breakStart = breakStart || '12:00'; }
@@ -1434,6 +1442,11 @@
   function migrateHoliday31(st){
     return 0;
   }
+  /* seedVersion 31 → 32: 월정산 맨 위 4업무 합계·업무별 최종 금액 표시만 바뀐다.
+     저장된 근무·판매·휴무 기록과 설정은 바꿀 것이 없어 그대로 둔다. */
+  function migrateSummary32(st){
+    return 0;
+  }
   function applySeed(st){
     if (!st) return false;
     var prev = Math.max(0, Number(st.seedVersion) || 0);
@@ -1498,6 +1511,7 @@
     if (prev < 29) migrateMinWage29(st); // 2027년 최저임금 10,700원 — 저장된 기본 시급(10,320원)은 그대로 두고 날짜별 계산
     if (prev < 30) seedNewYearOff30(st); // 2027-01-01(금) 신정 모든 업무 휴무 (자동차용품·구매대행)
     if (prev < 31) migrateHoliday31(st); // 주휴수당: 공휴일 휴무 제외 + 경계 주 귀속 (저장 기록은 그대로)
+    if (prev < 32) migrateSummary32(st); // 월정산 맨 위 4업무 합계 (저장 기록은 그대로)
     st.seedVersion = SEED_VERSION;
     if (!migrating) return 'seed';
     if (prev < 2) return 'migrate';
@@ -1530,6 +1544,7 @@
     if (prev === 28) return 'minwage';
     if (prev === 29) return 'newyear';
     if (prev === 30) return 'holiday';
+    if (prev === 31) return 'summary32';
     return 'sales';
   }
 
@@ -1994,6 +2009,24 @@
       t.holiday += s.holiday; t.gross += s.gross; t.ded += s.ded; t.net += s.net;
     });
     return t;
+  }
+  /* 월정산 맨 위 요약 — 4업무 합계 = 월정산 3업무 실수령 + 자동차용품 금요일 주정산 합계.
+     업무별 최종 금액은 3.3% 공제를 켜 둔 업무는 실수령, 끈 업무는 세전 금액이다(자동차용품은 공제 없음). */
+  var MONTH_FOUR_NAMES = { buy:'구매대행', pilates:'필라테스', golf:'스크린골프장' };
+  function monthlyAll(ym){
+    var mt = monthlyTotal(ym);
+    var ma = monthAuto(ym);
+    var by = {};
+    mt.items.forEach(function(s){ by[s.id] = s; });
+    var four = MONTH_JOBS.map(function(id){
+      var s = by[id];
+      return { id:id, name:MONTH_FOUR_NAMES[id] || id, color:(s && s.job) ? s.job.color : '#64748b',
+               amount:s ? s.net : 0, note:(s && s.dedOn) ? '3.3% 공제 후' : '3.3% 공제 없음' };
+    });
+    var aj = jobById('auto');
+    four.push({ id:'auto', name:'자동차용품', color:aj ? aj.color : '#2563eb', amount:ma.amt,
+                note:ma.n + '개 · 공제 없음' });
+    return { ym:ym, mt:mt, ma:ma, total:mt.net + ma.amt, four:four };
   }
   function weekHours(ws){
     var dates = weekDatesFrom(mondayOf(ws));
@@ -2588,16 +2621,16 @@
     if (!host) return;
     var ym = ui.month;
     var mt = monthlyTotal(ym);
+    var four = monthlyAll(ym);
     var isThis = ym === todayKey().slice(0,7);
-    var ma = monthAuto(ym);
     var allMode = ui.mtMode === 'all';
     var confLabel = shortDate(addDays(todayKey(), -1));
 
     var cards = mt.items.map(monthJobCard).join('');
 
     var mnote = allMode
-      ? '<div class="wnote" style="margin-top:9px;color:#b6c4dc"><span class="wnote-i" style="background:rgba(255,255,255,.14);color:#e2e8f0">i</span><span>기록하지 않은 날짜까지 기본 시간표대로 근무한 것으로 보고 계산한 예정 금액입니다.</span></div>'
-      : '<div class="wnote" style="margin-top:9px;color:#b6c4dc"><span class="wnote-i" style="background:rgba(255,255,255,.14);color:#e2e8f0">i</span><span>' + (isThis ? '기록이 끝난 ' + confLabel + '까지만 더한 확정 금액입니다. 오늘(' + shortDate(todayKey()) + ')과 남은 날은 예정으로 빼 두었습니다. <b style="color:#fff">월 전체 예정</b>을 누르면 다 더한 금액을 볼 수 있어요.' : '기록이 끝난 날까지만 더한 확정 금액입니다.') + '</span></div>';
+      ? '<div class="wnote" style="margin-top:9px;color:#b6c4dc"><span class="wnote-i" style="background:rgba(255,255,255,.14);color:#e2e8f0">i</span><span>기록하지 않은 날도 기본 시간표대로 근무한 것으로 본 예정 금액입니다.</span></div>'
+      : '<div class="wnote" style="margin-top:9px;color:#b6c4dc"><span class="wnote-i" style="background:rgba(255,255,255,.14);color:#e2e8f0">i</span><span>' + (isThis ? '기록이 끝난 ' + confLabel + '까지 확정 금액 · 오늘과 남은 날은 <b style="color:#fff">월 전체 예정</b>에서 봅니다.' : '기록이 끝난 날까지 확정 금액입니다.') + '</span></div>';
 
     host.innerHTML =
       '<div class="sec-head">' +
@@ -2618,9 +2651,22 @@
         '<button data-action="mt-mode" data-mode="all" class="' + (allMode ? 'on' : '') + '">월 전체 예정</button>' +
       '</div>' +
       '<div class="mtotal">' +
-        '<div class="k">' + (allMode ? '월 전체 예정 실수령액' : '확정 실수령액') + ' (3.3% 공제 후)</div>' +
-        '<div class="v" id="mTotal">' + numWon(mt.net) + '<small>원</small></div>' +
+        '<div class="mtop">' +
+          '<div class="k">' + (allMode ? '월 전체 예정 총 수령액' : '확정 총 수령액') + ' · 4업무 합계</div>' +
+          '<a class="mlink" href="#weekly">주정산 보기 →</a>' +
+        '</div>' +
+        '<div class="v" id="mTotal4">' + numWon(four.total) + '<small>원</small></div>' +
+        '<div class="m4">' +
+          four.four.map(function(f){
+            return '<div class="m4r" data-m4="' + f.id + '">' +
+              '<span class="m4n"><i class="dot" style="background:' + f.color + '"></i>' + esc(f.name) + '</span>' +
+              '<em class="m4t" id="m4t-' + f.id + '">' + esc(f.note) + '</em>' +
+              '<b id="m4-' + f.id + '">' + won(f.amount) + '</b>' +
+            '</div>';
+          }).join('') +
+        '</div>' +
         '<div class="brk">' +
+          '<span>월정산 3업무 소계 <b id="mTotal">' + won(mt.net) + '</b></span>' +
           '<span>세전 <b id="mGross">' + won(mt.gross) + '</b></span>' +
           '<span>3.3% 공제 <b id="mDed">' + won(mt.ded) + '</b></span>' +
           '<span>총 근무 <b id="mMin">' + fmtH(mt.min) + '</b></span>' +
@@ -2633,10 +2679,6 @@
       '<p class="hint" style="margin-top:10px">' +
         '세전 급여 = 근무시간 × 시급 + 주휴수당(구매대행) + 회원등록 수당(필라테스). 3.3% 공제는 소득세 3% + 지방소득세 0.3%로 계산(원 미만 절사)하고, 업무별로 끄고 켤 수 있습니다. 기본 시급은 구매대행·필라테스는 최저임금(2026년 ' + numWon(MIN_WAGE) + '원 · 2027년 1월부터 ' + numWon(MIN_WAGE_2027) + '원), 스크린골프장 ' + numWon(GOLF_WAGE) + '원이니 실제 시급과 다르면 바꿔 주세요.' +
       '</p>' +
-      '<div class="wk-sales" style="background:#eef2ff;border-color:#dbe4ff;color:#1e40af">' +
-        '<span>이 달 자동차용품 · 월~금 ' + ma.n + '개 · 금요일 주정산 ' + won(ma.amt) + '</span>' +
-        '<a href="#weekly" style="color:#1d4ed8;font-weight:800;text-decoration:none">주정산 보기 →</a>' +
-      '</div>' +
       '<div class="btn-row">' +
         '<button class="btn soft" data-action="export-csv">CSV 내보내기</button>' +
         '<button class="btn soft" data-action="export-json">JSON 백업</button>' +
@@ -2646,13 +2688,19 @@
   /* ---------- 월정산 숫자만 갱신 (시급 입력 중 포커스 유지) ---------- */
   function patchMonthlyNumbers(){
     var mt = monthlyTotal(ui.month);
+    var fu = monthlyAll(ui.month);
+    var tot4 = $('#mTotal4');
+    if (tot4) tot4.innerHTML = numWon(fu.total) + '<small>원</small>';
+    setText('#mTotal', won(mt.net));
     setText('#mGross', won(mt.gross));
     setText('#mDed', won(mt.ded));
     setText('#mMin', fmtH(mt.min));
     setText('#mInc', won(mt.inc));
     setText('#mHol', won(mt.holiday));
-    var tot = $('#mTotal');
-    if (tot) tot.innerHTML = numWon(mt.net) + '<small>원</small>';
+    fu.four.forEach(function(f){
+      setText('#m4-' + f.id, won(f.amount));
+      setText('#m4t-' + f.id, f.note);
+    });
     mt.items.forEach(function(s){
       setText('#mcGross-' + s.id, won(s.gross));
       setText('#mcNet-' + s.id, '실수령 ' + won(s.net));
@@ -3711,6 +3759,8 @@
       ? '2027-01-01(금) 신정은 모든 업무 휴무로 표시했습니다 (자동차용품·구매대행)'
       : seededNow === 'holiday'
       ? '주휴수당 계산을 고쳤습니다 (공휴일 휴무는 결근 아님 · 12월 구매대행 주휴 341,592원·실수령 1,981,917원)'
+      : seededNow === 'summary32'
+      ? '월정산 맨 위에 4업무 합계와 업무별 최종 금액을 추가했습니다'
       : seededNow === 'migrate'
       ? '구매대행을 09:00–17:00 한 칸으로 합쳤습니다 (점심 1시간 제외 하루 7시간)'
       : '11월 실제 근무 기록(11/30까지)을 채웠습니다');
@@ -3735,6 +3785,8 @@
     isPublicHolidayOff: isPublicHolidayOff,
     jobMonth: jobMonth,
     monthlyTotal: monthlyTotal,
+    monthlyAll: monthlyAll,
+    patchMonthlyNumbers: patchMonthlyNumbers,
     weekHours: weekHours,
     daySale: daySale,
     setSale: setSale,
